@@ -137,13 +137,18 @@ return function(T)
         Check("owner ties: a line between two like hits takes neither", Release({ A, "L", B }) == "")
         Check("owner ties: a heal between them counts as an arrival", Release({ A, "h", "L", B }) == "2")
         Check("owner ties: as many lines as hits own them all", Release({ A, "L", B, "L" }) == "1 2")
-        Check("owner ties: two lines, three hits: the first takes one, as most are yours, the second is a coin toss",
-            Release({ A, "L", B, "L", C }) == "1")
-        Check("owner ties: an own school settles it before the order does",
-            Release({ { "nameplate1", 1 }, "L", A, }, { [32] = true }) == "1" or
-            Release({ { "nameplate2", 1 }, "L", { "nameplate1", 32 } }, { [32] = true }) == "1")
-        Check("owner ties: a swing's line takes the physical hit, even off your target",
-            Release({ "M", { "nameplate1", 32, true }, { "nameplate2", 1 } }) == "2")
+        Check("owner ties: two lines between three like hits take none", Release({ A, "L", B, "L", C }) == "")
+        Check("owner ties: an own school settles it when both are beside the line",
+            Release({ { "nameplate2", 1 }, "L", A }, { [32] = true }) == "1")
+        Check("owner ties: a swing's line takes the physical hit beside it, not the one on your target",
+            Release({ { "nameplate1", 32, true }, "M", { "nameplate2", 1 } }) == "2")
+        Check("owner ties: a hit on your target is a stranger's when yours is beside the line",
+            Release({ { "nameplate1", 32, true }, B, "L" }) == "2")
+        Check("owner ties: a hit of a school of yours too",
+            Release({ A, { "nameplate2", 4 }, "L" }, { [32] = true }) == "2")
+        Check("owner ties: a swing's line takes the swing first, which leaves one hit beside the spell's line",
+            Release({ A, B, "L", { "nameplate3", 1 }, "M" }) == "2 3")
+        Check("owner ties: of more hits than lines, none beside the line is yours", Release({ A, B, "h", "L" }) == "")
     end
 
     do
@@ -235,7 +240,7 @@ return function(T)
     end
 
     do
-        -- our filter turns Owner on wherever amounts are secret, once three stamps with a line and a hit prove it works
+        -- our filter turns Owner on wherever amounts are secret, once five stamps with a line and a hit prove it works
         local DAMAGE = "floatingCombatTextCombatDamage_v2"
         local function Live(interface, group, raid)
             local ns = T.Boot(function(S) S.interface, S.group, S.cvars = interface, group, { [DAMAGE] = "1" } end)
@@ -260,13 +265,13 @@ return function(T)
             ns.Owner.Flush(t)
             ns.Core.FlushMates(t)
         end
-        -- Three stamps from `t` with a line and a hit, in both orders.
+        -- Five stamps from `t` with a line and a hit, in both orders.
         local function Prove(ns, S, t)
-            for index = 0, 2 do
+            for index = 0, 4 do
                 if index % 2 == 0 then Line(ns, S, t + index) Hit(ns, S, t + index)
                 else Hit(ns, S, t + index) Line(ns, S, t + index) end
             end
-            Settle(ns, S, t + 2.5)
+            Settle(ns, S, t + 4.5)
         end
 
         local ns, S, log = Live(120107, true)
@@ -275,10 +280,14 @@ return function(T)
         for index = 1, 20 do Hit(ns, S, index) Line(ns, S, index + 0.2) end
         Check("kinds: lines that never share a stamp with a hit prove nothing",
             ns.Owner.IsActive() == false and S.cvars[DAMAGE] == "1")
-        Hit(ns, S, 30) Line(ns, S, 30) Line(ns, S, 30) Hit(ns, S, 31) Line(ns, S, 31)
-        Check("kinds: two stamps with both are not enough", ns.Owner.IsActive() == false)
+        for index = 1, 4 do Hit(ns, S, 21 + index) Line(ns, S, 21 + index) Line(ns, S, 21 + index) end
+        Check("kinds: four stamps with both are not enough", ns.Owner.IsActive() == false)
+        Line(ns, S, 26) Hit(ns, S, 27) Line(ns, S, 27)
+        Check("kinds: a line's stamp without a hit starts the proof over", ns.Owner.IsActive() == false)
+        for index = 1, 3 do Hit(ns, S, 27 + index) Line(ns, S, 27 + index) end
+        Check("kinds: four in a row since then are not enough either", ns.Owner.IsActive() == false)
         Hit(ns, S, 32) Line(ns, S, 32)
-        Check("kinds: the third turns Owner on and Blizzard's damage off",
+        Check("kinds: the fifth turns Owner on and Blizzard's damage off",
             ns.Owner.IsActive() == true and S.cvars[DAMAGE] == "0")
         Check("kinds: that line waits for no hit", ns.Owner.Waiting() == false)
         ns.Core.PLAYER_ENTERING_WORLD()
@@ -299,6 +308,12 @@ return function(T)
         Check("kinds: and the next ones that prove it turn Owner on again",
             ns.Owner.IsActive() == true and S.cvars[DAMAGE] == "0")
 
+        Settle(ns, S, 70)
+        SlashCmdList.COMBATTEXTICONS("off")
+        ns.Core.PLAYER_ENTERING_WORLD()
+        Check("kinds: with the addon off a new zone leaves the lines off", log.on == false and S.cvars[DAMAGE] == "1")
+        SlashCmdList.COMBATTEXTICONS("on")
+
         for name, grouped in pairs({ group = true, solo = false }) do
             local function Fresh()
                 ns, S, log = Live(120107, grouped)
@@ -313,6 +328,13 @@ return function(T)
             local function IsShown(drawn) return #drawn > 0 or S.cvars[DAMAGE] == "1" end
 
             local drawn = Fresh()
+            UnitClass = function() return "Name", "PRIEST" end
+            Hit(ns, S, 20) Line(ns, S, 20)
+            Settle(ns, S, 20.2)
+            Check("kinds: a hit with its line is drawn once: " .. name, #drawn == 1 and ns.Owner.IsActive() == true)
+            UnitClass = nil
+
+            drawn = Fresh()
             log.on = false
             Hit(ns, S, 20)
             Settle(ns, S, 20.2)
@@ -325,6 +347,19 @@ return function(T)
             Hit(ns, S, 30)
             Settle(ns, S, 30.2)
             Check("kinds: five lines without a hit end the proof: " .. name, ns.Owner.IsActive() == false and IsShown(drawn))
+
+            Fresh()
+            for index = 1, 5 do Line(ns, S, 20 + index) Settle(ns, S, 20.4 + index) end
+            Check("kinds: and Blizzard's numbers don't wait for the next hit to come back: " .. name,
+                ns.Owner.IsActive() == false and (S.cvars[DAMAGE] == "1") == grouped)
+
+            Fresh()
+            for index = 1, 15 do
+                Line(ns, S, 20 + index)
+                if index % 3 == 0 then Hit(ns, S, 20 + index) end
+                Settle(ns, S, 20.4 + index)
+            end
+            Check("kinds: a hit on every third line's stamp doesn't save the proof: " .. name, ns.Owner.IsActive() == false)
 
             drawn = Fresh()
             for index = 1, 2 do
@@ -357,7 +392,7 @@ return function(T)
         Settle(ns, S, 20.2)
         local record = ns.Ledger.Current().lines
         Check("kinds: the fight's record counts the lines and their hits",
-            record.arrived == 4 and record.ours == 4 and record.paired == 1 and record.state:find("filter=true", 1, true) ~= nil)
+            record.arrived == 6 and record.ours == 6 and record.paired == 1 and record.state:find("filter=true", 1, true) ~= nil)
 
         for name, where in pairs({ raid = { 120107, true, true }, ["retail solo"] = { 120107, false },
             ["Forever solo"] = { 16001, false }, ["Forever raid"] = { 16001, true, true } }) do

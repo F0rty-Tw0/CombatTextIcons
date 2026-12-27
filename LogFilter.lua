@@ -141,7 +141,8 @@ end
 local function Build()
     local template = DEFAULT_COMBATLOG_FILTER_TEMPLATE
     local mine, pet = COMBATLOG_FILTER_MINE, COMBATLOG_FILTER_MY_PET
-    if not (IsTable(template) and IsTable(template.settings) and IsTable(template.colors) and mine and pet) then return end
+    local isUsable = IsTable(template) and IsTable(template.settings) and IsTable(template.colors)
+    if not (isUsable and mine and pet) then return end
 
     local filter = CopyTable(template)
     filter.name, filter.quickButtonName, filter.tooltip = NAME, NAME, NAME

@@ -5,8 +5,8 @@
 -- cleanly on one stamp, 1 needed the ranking and 1 needed the 0.05 s window. Both passes pair only settled stamps
 -- (older than the flush's `now`), so a stamp's own hit or line arriving later in the frame keeps its claim.
 -- The lines of our own filter (LogFilter.lua, a line with a kind) pair more strictly, so no stranger's hit passes for
--- yours: on their own stamp only, and never on a guess (Settle). On all 44 stamps with a line and a hit in the group run
--- of 2026-11-12, each line arrived right before or right after its own hit or heal.
+-- yours: on their own stamp only, and by arrival order, never on a guess (Settle). On all 44 stamps with a line and a hit
+-- in the group run of 2026-11-12, each line arrived right before or right after its own hit or heal.
 
 local _, ns = ...
 
@@ -18,7 +18,9 @@ local LATE = 0.05 -- a line and a hit this far apart still pair when nothing sha
 local SLACK = 1e-9 -- float stamps like 10.05 - 10.0 must still count as 0.05
 
 local HEAL_SCORE, OWN_SCORE, TARGET_SCORE, BOTH_SCORE = 3, 4, 2, 1
-local SWING_SCORE = 8 -- a physical hit on a swing's line: more than all the others together
+-- For a line of our own filter, each more than those after it together: a hit or heal right beside the line, a physical
+-- hit on a swing's line, a hit of a school of yours
+local BESIDE_RANK, SWING_RANK, SCHOOL_RANK = 4, 2, 1
 local PHYSICAL = 1
 
 -- A heal scores 3. A hit scores 4 for an own school (every school when own is nil), 2 for the target, and 1 more for
@@ -58,55 +60,76 @@ local function CanPair(line, event)
     return event.kind == "hit" and (not line.missed or MITIGATED[event.flagText] == true)
 end
 
--- The untaken events on the line's stamp that share the best score, as { index, event }, in arrival order.
+local function IsBeside(line, event)
+    return math.abs(event.seq - line.seq) == 1
+end
+
+-- How well the event fits the line. For a line of our own filter the target counts for nothing: a stranger hits it too,
+-- while your DoT ticks on another mob.
+local function Rank(line, event, own)
+    if line.kind == nil then return Score(event, own) end
+    local rank = IsBeside(line, event) and BESIDE_RANK or 0
+    if line.kind == "melee" and event.school == PHYSICAL then rank = rank + SWING_RANK end
+    if own and own[event.school] then rank = rank + SCHOOL_RANK end
+
+    return rank
+end
+
+-- The untaken events on the line's stamp that share the best rank, as { index, event }, in arrival order, and how many
+-- events there the line could take at all.
 local function BestSame(line, events, own, taken)
-    local ties, bestScore = {}, -1
+    local ties, bestRank, count = {}, -1, 0
     for index, event in ipairs(events) do
         if not taken[index] and IsSame(event.now, line.now) and CanPair(line, event) then
-            local score = Score(event, own)
-            if line.kind == "melee" and event.school == PHYSICAL then score = score + SWING_SCORE end
-            if score > bestScore then ties, bestScore = {}, score end
-            if score == bestScore then ties[#ties + 1] = { index = index, event = event } end
+            local rank = Rank(line, event, own)
+            count = count + 1
+            if rank > bestRank then ties, bestRank = {}, rank end
+            if rank == bestRank then ties[#ties + 1] = { index = index, event = event } end
         end
     end
 
-    return ties
+    return ties, count
 end
 
--- The index of the event a line takes from `ties`, or nil. `left`: how many lines on the stamp, this one included, may
--- still take one of them. With more events than lines some are a stranger's: a line of our own filter then takes the one
--- that arrived right beside it, and with none or two beside it nothing, unless most of the events are yours anyway.
-local function Settle(line, ties, left)
-    local first = ties[1] and ties[1].index
-    if line.kind == nil or #ties <= left then return first end
-    local beside = {}
-    for _, tie in ipairs(ties) do
-        if math.abs(tie.event.seq - line.seq) == 1 then beside[#beside + 1] = tie.index end
-    end
-    if #beside == 1 then return beside[1] end
+-- The index of the event a line takes from `ties`, or nil. `count`: how many events it could take; `left`: how many lines
+-- on the stamp, this one included, still wait for one. With more events than lines some are a stranger's: a line of our
+-- own filter then takes only the one best event right beside it.
+local function Settle(line, ties, count, left)
+    local best = ties[1]
+    if not best or line.kind == nil or count <= left then return best and best.index end
 
-    return left * 2 > #ties and (beside[1] or first) or nil
+    return #ties == 1 and IsBeside(line, best.event) and best.index or nil
 end
 
--- How many lines from the `from`th on share its stamp and may take `event`.
-local function CountLeft(lines, from, event)
+-- How many unpaired lines share the `at`th line's stamp and may take `event`.
+local function CountLeft(lines, at, event, paired)
     local count = 0
-    for index = from, #lines do
-        if IsSame(lines[index].now, lines[from].now) and CanPair(lines[index], event) then count = count + 1 end
+    for index, line in ipairs(lines) do
+        local isOpen = not paired[index] and IsSame(line.now, lines[at].now)
+        if isOpen and CanPair(line, event) then count = count + 1 end
     end
 
     return count
 end
 
--- Each line takes the best event on its own stamp. A line is clean when it took one and no other event shares the stamp
--- beyond the lines that do.
+-- Each line takes the best event on its own stamp. A line of our own filter that could not tell asks again once another
+-- took its event: a swing's line takes the physical hit, which leaves one beside the spell's line. A line is clean when
+-- it took one and no other event shares the stamp beyond the lines that do.
 local function PassOne(lines, events, own, taken, clean)
-    for lineIndex, line in ipairs(lines) do
-        local ties = BestSame(line, events, own, taken)
-        local eventIndex = ties[1] and Settle(line, ties, CountLeft(lines, lineIndex, ties[1].event))
-        if eventIndex then taken[eventIndex] = lineIndex end
-        local fitsStamp = CountSame(events, line.now) <= CountSame(lines, line.now)
-        if eventIndex and fitsStamp then clean[lineIndex] = true end
+    local paired, isMoving = {}, true
+    while isMoving do
+        isMoving = false
+        for lineIndex, line in ipairs(lines) do
+            local ties, count = {}, 0
+            if not paired[lineIndex] then ties, count = BestSame(line, events, own, taken) end
+            local left = ties[1] and CountLeft(lines, lineIndex, ties[1].event, paired) or 0
+            local eventIndex = Settle(line, ties, count, left)
+            if eventIndex then
+                taken[eventIndex], paired[lineIndex] = lineIndex, true
+                isMoving = isMoving or line.kind ~= nil
+                clean[lineIndex] = CountSame(events, line.now) <= CountSame(lines, line.now) or nil
+            end
+        end
     end
 end
 
@@ -393,12 +416,14 @@ end
 
 -- The frame's end (`now`), a forced release, or the fight's end (`now` nil: everything settles). A call from inside a
 -- release returns at once; a throw still frees the guard. The fight's end also resets the cast count (OwnerActive.lua).
+-- Lines that lost their proof in it give Blizzard's numbers back now, not at the next hit, which nobody would show.
 function Owner.Flush(now, force)
     if flushing then return end
     if now == nil then Owner.OnFlushAll() end
     flushing = true
     local ok, err = pcall(Run, now, force)
     flushing = false
+    if Owner.IsActive() then Owner.Active() end
     if not ok then error(err, 0) end
 end
 

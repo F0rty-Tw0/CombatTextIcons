@@ -9,8 +9,8 @@ local Owner = ns.Owner
 
 local CAST_LIMIT = 3 -- casts with no line in between that mean the lines have stopped
 local CHECK_DELAY = 2 -- seconds after the third cast before a missing line counts as dead
-local PROOF_PAIRS = 3 -- stamps with a hit line of our own filter and an enemy hit that prove the lines come with the hits
-local LONE_LINES = 5 -- hit lines in a row that found no hit: the proof is lost
+local PROOF_PAIRS = 5 -- line stamps in a row with an enemy hit on them that prove the lines come with the hits
+local LONE_LINES = 5 -- this many more hit lines without a hit than with one: the proof is lost
 
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
@@ -24,7 +24,7 @@ local dead = false -- the lines stopped while casts went on
 local proven = false
 local proofs, provedAt = 0, nil -- the stamps that count towards the proof, and the last of them
 local hitAt, lineAt -- the stamps of the last enemy hit and hit line while Owner was off
-local lone = 0 -- hit lines in a row that found no hit
+local lone = 0 -- hit lines that found no hit, less those that found one; never below 0
 local checkQueued = false
 
 local function DropProof()
@@ -143,21 +143,27 @@ end
 -- Counts the last hit and the last hit line towards the proof when they share a stamp not counted yet.
 local function Prove()
     if proven or hitAt == nil or hitAt ~= lineAt or hitAt == provedAt then return end
+
     proofs, provedAt = proofs + 1, hitAt
     if proofs < PROOF_PAIRS then return end
+
     proven = true
     Owner.Active()
 end
 
--- A live line. `at`: its stamp, for a hit line of our own filter while Owner is off.
+-- A live line. `at`: its stamp, for a hit line of our own filter while Owner is off. A line stamp that got no hit starts the
+-- proof over: if lines came a frame late, strangers' hits would land on some of their stamps.
 function Owner.OnLine(at)
     count = 0
     if dead then
         dead = false
         Owner.Active()
     end
-    lineAt = at or lineAt
-    if at then Prove() end
+    if not at then return end
+
+    if lineAt and at ~= lineAt and lineAt ~= provedAt then proofs = 0 end
+    lineAt = at
+    Prove()
 end
 
 -- An enemy hit that went its own way at `at`, Owner being off.
@@ -166,11 +172,11 @@ function Owner.NoteHit(at)
     Prove()
 end
 
--- Whether a hit line of our own filter found its hit. Lines that stop doing so would hide your hits: the next hit asks
+-- Whether a hit line of our own filter found its hit. Lines that mostly don't would hide your hits: Owner.Flush then asks
 -- Active, and Owner is off until they prove themselves again.
 function Owner.OnPair(isPaired)
     ns.Ledger.CountLine(isPaired and "paired" or "alone")
-    lone = isPaired and 0 or lone + 1
+    lone = isPaired and math.max(lone - 1, 0) or lone + 1
     if lone >= LONE_LINES then DropProof() end
 end
 

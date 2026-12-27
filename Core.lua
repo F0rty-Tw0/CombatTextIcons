@@ -165,7 +165,7 @@ end
 function Core.PLAYER_ENTERING_WORLD()
     UseSpec()
     Teacher.EnterWorld()
-    ns.Owner.EnterWorld()
+    if db.enabled then ns.Owner.EnterWorld() end -- off, it would switch the Combat Log's lines back on
     C_Timer.After(NOTICE_DELAY, NoticeReload)
 end
 
