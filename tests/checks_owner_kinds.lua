@@ -503,6 +503,7 @@ return function(T)
             for index = 1, casts do
                 rig.Cast(100 + 10 * index, "nameplate1", LAVA_BURST)
                 rig.Hit(100.6 + 10 * index, "nameplate1", SECRET, school)
+                rig.Hit(100 + PERIOD + 10 * index, "nameplate1", SECRET, NATURE) -- else its missing ticks end the DoT
             end
             rig.Cast(300, "nameplate1", LAVA_BURST)
 
