@@ -828,7 +828,7 @@ return function(T)
 
         ns, S, calls = Wired(120105)
         Hit(ns, S, T.Secret(31), 32)
-        Check("wiring: retail does not call Observe", calls.Observe == 0)
+        Check("wiring: a solo secret hit calls Observe on retail too", calls.Observe == 1)
 
         ns, S, calls = Wired()
         local ok = pcall(Hit, ns, S, T.Secret(31), T.Secret(32))
@@ -968,8 +968,8 @@ return function(T)
 
         rig = Routed({ tracker = nil, observe = { OTHER, 1 }, setup = function() T.Store().schools = { [4] = true } end })
         draw = rig.Hit()
-        Check("route: Question with one fit stays hidden in a school no clear read saw",
-            draw == nil and #rig.drew == 0)
+        Check("route: a secret hit in a school no old clear read saw still draws its one fit",
+            draw and draw.texture == Texture(OTHER) and #rig.drew == 1)
 
         rig = Routed({ tracker = nil, observe = { nil, 2 } })
         draw = rig.Hit()
@@ -982,11 +982,13 @@ return function(T)
 
         rig = Routed({ tracker = nil, observe = { OTHER, 1 }, area = "crowded" })
         draw = rig.Hit()
-        Check("route: Question with one fit in a crowded area stays hidden", draw == nil and #rig.drew == 0)
+        Check("route: a secret hit with one fit draws in an area saved as crowded",
+            draw and draw.texture == Texture(OTHER) and #rig.drew == 1)
 
         rig = Routed({ tracker = SWP, observe = { OTHER, 1 }, area = "crowded" })
         draw = rig.Hit()
-        Check("route: a demoted tick in a crowded area stays hidden", draw == nil and #rig.drew == 0)
+        Check("route: a demoted secret tick draws in an area saved as crowded",
+            draw ~= nil and draw.texture == Texture(OTHER))
 
         rig = Routed({ tracker = "UNKNOWN", observe = { OTHER, 1 } })
         draw = rig.Hit()

@@ -988,8 +988,10 @@ return function(T)
         end
         Check("secret: a secret hit in an undecided area draws ? on Forever", Unknown(true, "unknown", Secret(31)))
         Check("secret: a plain hit in an undecided area stays hidden", not Unknown(true, "unknown", 31))
-        Check("secret: a secret hit in a crowded area stays hidden", not Unknown(true, "crowded", Secret(31)))
-        Check("secret: off Forever a secret hit in an undecided area stays hidden", not Unknown(false, "unknown", Secret(31)))
+        Check("secret: a secret hit draws ? on a map an old read saved as crowded", Unknown(true, "crowded", Secret(31))
+            and Unknown(false, "crowded", Secret(31)))
+        Check("secret: a plain hit in a crowded area stays hidden", not Unknown(false, "crowded", 31))
+        Check("secret: a secret hit in an undecided area draws ? on retail too", Unknown(false, "unknown", Secret(31)))
 
         local rig = Rig()
         rig.ns.Teacher.area = "unknown"
@@ -1356,6 +1358,71 @@ return function(T)
         S = T.State()
         Check("blizzard group: a first login in a group with nothing remembered writes nothing",
             ok and next(S.cvars) == nil)
+    end
+
+    do -- retail with secret amounts (12.1.5 build 70783 on): a group gives the numbers back to Blizzard, solo draws all
+        local DAMAGE, UNIT = "floatingCombatTextCombatDamage_v2", "nameplate1"
+        local function Boot(interface, group)
+            local ns = T.Boot(function(S)
+                S.interface, S.group, S.cvars = interface, group, { [DAMAGE] = "1" }
+            end)
+            local S, drawn = T.State(), { plate = 0, heal = 0 }
+            ns.Display.Plate = function() drawn.plate = drawn.plate + 1 end
+            ns.Display.Player = function(kind) if kind == "heal" then drawn.heal = drawn.heal + 1 end end
+            local function Hit(at, amount, school)
+                S.now = at
+                ns.Core.UNIT_COMBAT(UNIT, "WOUND", "", amount, school or 1)
+                ns.Core.FlushMates(nil)
+            end
+
+            return ns, S, drawn, Hit
+        end
+
+        local ns, S, drawn, Hit = Boot(120107, true)
+        local before = S.cvars[DAMAGE]
+        Hit(10, Secret(31))
+        S.now = 11
+        ns.Core.UNIT_COMBAT("player", "HEAL", "", Secret(9), 1)
+        ns.Core.FlushHeals(nil)
+        Check("retail secret: grouped, Blizzard's numbers are on before the first hit and the addon draws nothing",
+            before == "1" and S.cvars[DAMAGE] == "1" and drawn.plate == 0 and drawn.heal == 0)
+
+        ns, S, drawn, Hit = Boot(120107, true)
+        T.CombatLogLive({ enabled = true })
+        IsInRaid = function() return false end
+        ns.Core.GROUP_ROSTER_UPDATE()
+        ns.Core.PLAYER_REGEN_DISABLED()
+        ns.Core.COMBAT_LOG_MESSAGE("x", 1, 1, 1, 0)
+        Check("retail secret: Owner stays off, so a live Combat Log line doesn't take Blizzard's numbers away",
+            not ns.Owner.IsActive() and S.cvars[DAMAGE] == "1")
+        C_EventUtils, C_CombatLog, Blizzard_CombatLog_Filters, IsInRaid = nil, nil, nil, nil
+
+        ns, S, drawn, Hit = Boot(120107, false)
+        ns.Teacher.area = "crowded"
+        T.Store().schools = { [4] = true }
+        Hit(10, Secret(31), 1)
+        Hit(11, Secret(31), 32)
+        Check("retail secret: solo, every hit draws whatever an old plain read saved (crowded map, unseen school)",
+            S.cvars[DAMAGE] == "0" and drawn.plate == 2)
+        S.group = true
+        ns.Core.GROUP_ROSTER_UPDATE()
+        Hit(12, Secret(31))
+        local joined = S.cvars[DAMAGE] == "1" and drawn.plate == 2
+        S.group = false
+        ns.Core.GROUP_ROSTER_UPDATE()
+        Hit(13, Secret(31))
+        Check("retail secret: joining and leaving a group mid-fight swaps who draws, never both or none",
+            joined and S.cvars[DAMAGE] == "0" and drawn.plate == 3)
+
+        ns, S, drawn, Hit = Boot(120107, true)
+        Hit(10, 31)
+        local plain = S.cvars[DAMAGE] == "0" and not ns.SecretAmounts()
+        Hit(11, Secret(31))
+        Check("retail secret: the first plain amount brings the plain routes back, a secret one returns",
+            plain and S.cvars[DAMAGE] == "1" and ns.SecretAmounts())
+
+        ns = Boot(16001, true)
+        Check("retail secret: a plain amount never changes Forever", ns.NoteAmount(false) == false and ns.SecretAmounts())
     end
 
     T.RunFile("checks_locked.lua")

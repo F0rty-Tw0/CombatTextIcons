@@ -976,8 +976,9 @@ return function(T)
             entry ~= nil and math.abs(entry.period - 3.0) < 0.01 and last ~= nil and last[1] == 594 and last[2] == 1)
 
         cns, returns = Chain(120105)
+        last = returns[#returns]
         Check("ticks wiring: retail learns and names nothing",
-            next(T.Store().lockedTicks or {}) == nil and #returns == 0
+            next(T.Store().lockedTicks or {}) == nil and #returns == 4 and last[1] == nil
             and #cns.Ticks.Fits(C_NamePlate.GetNamePlateForUnit(PLATE_UNIT, false), "damage", 32, 22.0) == 0)
     end
 end

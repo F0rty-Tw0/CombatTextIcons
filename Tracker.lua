@@ -818,16 +818,27 @@ end
 -- The tick spell ID behind a hit, when exactly one expectation fits (the first of a
 -- burst whose spells look alike); Tracker.UNKNOWN when it is yours but the spell
 -- cannot be told (several fit, or a burst's textures differ); nil when none fits. `strict`: the fight is
--- crowded (Phase).
-function Tracker.Identify(plate, school, amount, flagText, now, strict)
+-- crowded (Phase). `kinds` (optional): what the hit's Combat Log line says it may be (Owner's Kinds). A line that is no
+-- tick's names no DoT and takes no DoT's slot; a channel's tick may print either kind.
+function Tracker.Identify(plate, school, amount, flagText, now, strict, kinds)
     Housekeeping(now)
     if not Plain(school) then return nil end
     local direct = directs[plate]
-    if direct and direct.at == now and direct.school == school then
+    if direct and direct.at == now and direct.school == school and (not kinds or kinds.direct) then
         directs[plate] = nil
         return direct.icon
     end
+    local noTick = kinds and not kinds.tick
+    local channels = channel and channel.plate == plate and channel.school == school
+    if noTick and not channels then return nil end
     local found = Candidates(plate, school, amount, flagText, now, strict)
+    if noTick then
+        local ofChannel
+        for _, candidate in ipairs(found) do
+            if candidate.instance == channel then ofChannel = candidate end
+        end
+        found = { ofChannel }
+    end
     local match = found[1]
     if #found ~= 1 then
         -- A first tick that fits several spells is no evidence against any of them;

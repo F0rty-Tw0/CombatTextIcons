@@ -219,7 +219,7 @@ local function ReadRows(sessionID, meterType)
     for _, row in ipairs(spells) do
         if not (Plain(row) and type(row) == "table") then return nil, "secret" end
         local overkill = row.overkillAmount
-        if overkill == nil then overkill = 0 end
+        if not issecretvalue(overkill) and overkill == nil then overkill = 0 end
         if not (IsNumber(row.spellID) and IsNumber(row.totalAmount) and IsNumber(overkill)) then
             return nil, "secret"
         end

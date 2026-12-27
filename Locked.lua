@@ -35,6 +35,7 @@ ns.Locked = Locked
 
 local DELAY_TOL = 0.15 -- how far a delay may be from the lock (the window measured on the 2026-11-05 Forever captures)
 local KEPT_HITS = 6    -- delays a lockless key keeps
+local OTHER_HITS = 3 -- hits of one school its lock named that make a DoT learned under another school wrong
 local BREAK_CASTS = 3  -- casts without a fit that clear a lock
 local FOLLOW = 0.25    -- how far a fit moves the lock toward its delay
 local OWN_WINDOW = 1.5 -- a cast this close before a hit can own its school
@@ -70,6 +71,9 @@ local counts = {}
 -- The last fight's counts, held for Report until the next EndFight replaces them or Carry merges them into `counts`.
 local lastFight = {}
 
+-- [spellID][school] = how many hits its cast lock named alone, since load
+local hitsBySchool = {}
+
 local function Clear(set)
     for key in pairs(set) do set[key] = nil end
 end
@@ -98,6 +102,7 @@ local function ClearMemory()
     Clear(lastFight)
     lastSession = nil
     Clear(inherited)
+    Clear(hitsBySchool)
 end
 
 -- Locked.Init(store): binds the store's own-school entries and drops the bad ones; a spec change runs it again.
@@ -202,7 +207,7 @@ end
 -- A cast of `spellID` at `now`, aimed at `plate` (nil when none): closes the last period of each of its locks, then it is
 -- the spell's newest cast.
 function Locked.NoteCast(spellID, now, plate)
-    if not ns.IsForever then return end
+    if not ns.SecretAmounts() then return end
     if casts[spellID] == now then return end
     castPlate[spellID] = plate
     chained[spellID] = casts[spellID] ~= nil and now - casts[spellID] <= CHAIN or nil
@@ -448,10 +453,29 @@ local function Inherit(spellID, school, lock)
     inherited[spellID][school] = lock
 end
 
+local function CountHit(spellID, school)
+    local counts = hitsBySchool[spellID] or {}
+    counts[school] = (counts[school] or 0) + 1
+    hitsBySchool[spellID] = counts
+end
+
+-- Whether the spell's casts hit another school than `school`: OTHER_HITS hits there, and more than twice those in
+-- `school`. A DoT learned under `school` is then another spell's (HitRoute).
+function Locked.HitsOther(spellID, school)
+    local counts = hitsBySchool[spellID] or {}
+    local most = 0
+    for other, count in pairs(counts) do
+        if other ~= school then most = math.max(most, count) end
+    end
+
+    return most >= OTHER_HITS and most > 2 * (counts[school] or 0)
+end
+
 -- A solo secret hit of `school` on `plate` at `now`: `sole, fits, byLock` (byLock: the sole fit is its cast lock, a
 -- re-lock included, not only a tick slot or an own school). Moves locks and marks casts as it goes, and takes the tick
--- slot of a sole fit that Ticks.Fits named.
-function Locked.Observe(plate, school, now)
+-- slot of a sole fit that Ticks.Fits named. `kinds` (optional): what the hit's Combat Log line says it may be (Owner's
+-- Kinds): a tick's line fits and teaches no cast lock, any other line no tick slot. A channel's tick may print either.
+function Locked.Observe(plate, school, now, kinds)
     if not firstHitRead then
         firstHitRead = true
         ReadFirstHit(school, now)
@@ -464,7 +488,9 @@ function Locked.Observe(plate, school, now)
 
     local forms = {}
     for spellID, castTime in pairs(casts) do
-        local entry = not OwnsOtherSchool(spellID, school) and ObserveLock(plate, spellID, school, now, castTime, forms)
+        local mayLock = not kinds or kinds.direct or kinds.ranged or ns.Flat.Channelled(spellID)
+        local entry = mayLock and not OwnsOtherSchool(spellID, school)
+            and ObserveLock(plate, spellID, school, now, castTime, forms)
         if entry then
             fitting[spellID] = castTime
             lockFitting[spellID] = entry
@@ -477,14 +503,15 @@ function Locked.Observe(plate, school, now)
         if IsUsed(spellID, castTime, plate) then spent[spellID] = true end
     end
     local slots = {}
-    for _, fit in ipairs(Ticks.Fits(plate, "damage", school, now, lockFitting, spent)) do
+    local mayTick = not kinds or kinds.tick
+    for _, fit in ipairs(mayTick and Ticks.Fits(plate, "damage", school, now, lockFitting, spent) or {}) do
         slots[fit.spellID] = fit.slot
         fitting[fit.spellID] = fitting[fit.spellID] or true -- a tick-only spell has no cast time and no Mark
     end
     LearnForms(forms, next(slots) ~= nil)
 
     local fits = CountKeys(fitting)
-    if fits == 0 then
+    if fits == 0 and (not kinds or kinds.direct or kinds.ranged) then
         local relocked = Relock(plate, school, now)
         if relocked then return relocked, 1, true end
     end
@@ -495,6 +522,7 @@ function Locked.Observe(plate, school, now)
         Settle(lockFitting[sole])
         Mark(sole, fitting[sole], plate)
         Inherit(sole, school, lockFitting[sole].lock)
+        CountHit(sole, school)
     end
     if slots[sole] then Ticks.Take(sole, slots[sole]) end
 

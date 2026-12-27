@@ -48,7 +48,7 @@ end
 -- drawn tick showed twice. The routes still run: learning and the ledger are untouched. While Owner is active
 -- (ns.Owner.IsActive) the hits it released are yours and draw, grouped or not.
 local function DrawPlate(...)
-    if ns.IsForever and InGroup() and not ns.Owner.IsActive() then return end
+    if ns.SecretAmounts() and InGroup() and not ns.Owner.IsActive() then return end
     return Display.Plate(...)
 end
 
@@ -187,7 +187,8 @@ local function Drawn(spellID, amount, at, entry)
     if not entry and frameHits.at == now then
         for index = #frameHits.list, 1, -1 do
             local entry = frameHits.list[index]
-            if not at or (entry.amount == amount and not entry.spellID) then
+            local isSame = Plain(entry.amount) and Plain(amount) and entry.amount == amount
+            if not at or (isSame and not entry.spellID) then
                 hit = entry
                 break
             end
@@ -431,7 +432,7 @@ end
 -- amount is secret and the area is not crowded. Forever's amounts are all secret (Bone-Apetit's capture, 2026-11-05: 70
 -- of 70), so every read is "short", no read decides the area, and with Blizzard's numbers off your hits showed nothing.
 local function MayQuestion(amount)
-    return Teacher.AreaClear() or ns.IsForever and issecretvalue(amount) and Teacher.NotCrowded()
+    return issecretvalue(amount) or Teacher.AreaClear()
 end
 
 -- A hit drawn as `sole`, the one spell Locked.Observe fit it to, under the debug `route`; `entry` as Question's.
@@ -457,7 +458,7 @@ local function Question(plate, school, amount, flagText, now, cast, candidates, 
         return
     end
     -- no clear read ever saw this school: a stranger's (shamanally2: an ally's physical hits on a resto shaman)
-    if not Teacher.OwnSchool(school) then
+    if Plain(amount) and not Teacher.OwnSchool(school) then
         if ns.Debug then ns.Debug("  -> HIDDEN (school)") end
         return
     end
@@ -702,6 +703,23 @@ local function HoldTick(plate, school, amount, flagText, now, record, solo, cast
     QueueFlush()
 end
 
+local AUTO_ATTACK, SHOOT = 6603, 5019
+local WAND_CLASSES = { MAGE = true, PRIEST = true, WARLOCK = true }
+
+-- The one spell a hit's line tells by its kind alone, or nil: a swing is Auto Attack, and a wand class has no ranged
+-- attack but Shoot. A hunter's shots may print as ranged too, so theirs are left to the routes.
+local function KindSpell(kinds)
+    if not kinds or next(kinds, next(kinds)) ~= nil then return nil end
+    if kinds.melee then return AUTO_ATTACK end
+    local _, class = UnitClass("player")
+    if kinds.ranged and Plain(class) and WAND_CLASSES[class] then return SHOOT end
+end
+
+-- Whether a hit of those kinds may be a cast's own (no kinds: nothing is known).
+local function MayCast(kinds)
+    return not kinds or kinds.direct or kinds.ranged or false
+end
+
 -- The hit route: the tracker names DoT and channel ticks and a learned cast fingerprint
 -- names a direct hit (Casts.Claim); both draw at once, in a group too, except a learned ground cast's hit, which
 -- draws at its frame's end once the frame shows a tick (HoldTick). Two learned DoTs that
@@ -728,10 +746,13 @@ end
 -- you, drawn or not. Strangers' wounds on other mobs never reach the teacher, so they count for nothing
 -- (run 153349Z: strangers on 8 nearby dummies made both reads crowded). Frame mates reach the area pass only
 -- (Teacher.Mate), never the crowd check.
+-- What the hit's own Combat Log line says comes first (`owned.kinds`, Owner.lua): a swing draws Auto Attack, a wand
+-- class's shot draws Shoot, a tick is never named by a cast and a direct hit never by a DoT.
 -- `owned`: the hit Owner released as yours (grouped Forever, HitRoute.Route). It is solo whatever the group and the
 -- threat list say, but the fight stays marked grouped (Teacher.Grouped), so its read never learns. Owner logged its
 -- HIT line at arrival.
 local function Wound(plate, unit, flagText, amount, school, now, owned)
+    local kinds = owned and owned.kinds
     FrameHit(amount, school, now, flagText, plate)
     local fightsYou = owned ~= nil or FightsYou(unit, now)
     local grouped = InGroup()
@@ -742,18 +763,30 @@ local function Wound(plate, unit, flagText, amount, school, now, owned)
         and Plain(school) and Plain(amount) and NoThreatList(unit)
     if solo and Plain(school) then OwnHit(school, now) end
     local sole, fits, byLock = nil, 0, false
-    local asksLocked = ns.IsForever and solo and Plain(school) and not Plain(amount)
-    if asksLocked then
-        sole, fits, byLock = ns.Locked.Observe(plate, school, now)
+    local asksLocked = solo and Plain(school) and not Plain(amount)
+    local kindSpell = KindSpell(kinds)
+    if asksLocked and not kindSpell then
+        sole, fits, byLock = ns.Locked.Observe(plate, school, now, kinds)
     end
     local text = HitText(flagText, amount)
     if ns.Debug then
         if not owned then HitRoute.LogHit(unit, school, amount, flagText) end
         if not Plain(amount) then ns.Debug("PROBE amount=%s meter=%s", ShowRaw(amount), Teacher.ProbeMeter()) end
     end
+    if kindSpell then
+        Teacher.Seen(amount, now, school, plate, OnTarget(unit, owned))
+        return DrawLocked(plate, school, amount, flagText, now, kindSpell, "line")
+    end
     -- A crowded fight draws only like-sized ticks (Tracker.Identify) and CrowdFits casts (Casts.Claim).
     local crowded = Teacher.fight and Teacher.fight.crowded
-    local spellID = Tracker.Identify(plate, school, amount, flagText, now, crowded)
+    local spellID = Tracker.Identify(plate, school, amount, flagText, now, crowded, kinds)
+    -- With secret amounts no meter read unlearns a wrong DoT (Learn.Unpaired): a Lava Burst DoT learned from Acid Rain's
+    -- nature ticks named them for good, while the casts' own hits are fire.
+    if asksLocked and spellID and Learn.Get(spellID) and ns.Locked.HitsOther(spellID, school) then
+        if ns.Debug then ns.Debug("LEARN drop %d: its casts hit another school than %s", spellID, tostring(school)) end
+        Learn.Drop(spellID)
+        spellID = nil
+    end
     local named = spellID and spellID ~= Tracker.UNKNOWN
     if fightsYou or named then
         Teacher.Seen(amount, now, school, plate, OnTarget(unit, owned))
@@ -766,8 +799,10 @@ local function Wound(plate, unit, flagText, amount, school, now, owned)
     if named and Learn.Get(spellID) then
         -- A learned DoT's answer is votes; a learned cast fingerprint that fits the hit in its window is exact
         -- (Lightning Bolt hits drawn as a mislearned Lava Burst DoT): the cast wins. The one Claim serves both.
-        kind, record, late = Casts.Claim(plate, school, now, Streams.NormalAmount(amount, flagText), crowded,
-            flagText)
+        if MayCast(kinds) then
+            kind, record, late = Casts.Claim(plate, school, now, Streams.NormalAmount(amount, flagText), crowded,
+                flagText)
+        end
         claimed = true
         if kind == "learned" and not late and fightsYou and record.spellID ~= spellID then named = false end
     end
@@ -778,12 +813,13 @@ local function Wound(plate, unit, flagText, amount, school, now, owned)
     local lockSole = named and fits == 1 and sole ~= spellID and sole or nil
     -- A hit on a tickless cast's own stamp (Locked.TicklessCast) is no sure tick either: run 7 (2026-11-13) drew 5 of
     -- 23 hits of the 1309595 nuke as SW:P ticks; HoldTickless decides.
-    local onTickless = named and asksLocked and ns.Locked.TicklessCast(plate, school, now)
+    local mayCast = MayCast(kinds)
+    local onTickless = named and asksLocked and mayCast and ns.Locked.TicklessCast(plate, school, now)
     local doubted = fits >= 2 or (fits == 1 and sole ~= spellID) or onTickless
     local tracked = onTickless and { spellID = spellID, lockAgrees = sole == spellID }
     if named and doubted then named, sole = false, nil end
     if named then return DrawTracked(plate, school, amount, flagText, now, spellID, sole == spellID) end
-    if not claimed then
+    if not claimed and mayCast then
         kind, record = Casts.Claim(plate, school, now, Streams.NormalAmount(amount, flagText), crowded,
             flagText)
     end
@@ -815,7 +851,7 @@ local function Wound(plate, unit, flagText, amount, school, now, owned)
         if ns.Debug then ns.Debug("  -> tracker unknown") end
         -- A hit on a Mind Blast or Smite's cast stamp that no lock fits waits for its frame as the later routes' does
         -- (HoldTickless; DrawTickless's Question teaches it): runs 10 and 11 (2026-11-13/14) drew 2 nuke hits each '?'.
-        local tickless = asksLocked and not sole and ns.Locked.TicklessCast(plate, school, now)
+        local tickless = asksLocked and not sole and mayCast and ns.Locked.TicklessCast(plate, school, now)
         if tickless then
             return HoldTickless(plate, school, amount, flagText, now, tickless, Casts.SoleCast(plate, now, school),
                 Casts.Candidates(plate, now, school))
@@ -925,7 +961,7 @@ local function Wound(plate, unit, flagText, amount, school, now, owned)
         if hop then return HoldHop(plate, school, amount, flagText, now, hop, cast, candidates) end
 
         -- a lone secret hit of a Mind Blast or Smite's school on its cast stamp is that spell's (HoldTickless)
-        local lockedAsk = asksLocked and sole == nil
+        local lockedAsk = asksLocked and sole == nil and mayCast
         local tickless = lockedAsk and ns.Locked.TicklessCast(plate, school, now)
         if tickless then
             return HoldTickless(plate, school, amount, flagText, now, tickless, cast, candidates, tracked)
@@ -968,10 +1004,14 @@ local function EnemyHit(unit, event, flagText, amount, school, now)
     if not CanAttack(unit) then return end
     local plate = C_NamePlate.GetNamePlateForUnit(unit, false)
     if not Plain(plate) or plate:IsForbidden() then return end
+    -- the routes compare these and use them as keys, which a secret value raises on
+    if not Plain(school) then school = nil end
+    if not Plain(flagText) then flagText = nil end
     if event == "WOUND" and ns.Owner.Active() then
         ns.Owner.Hit(plate, unit, flagText, amount, school, now)
     elseif event == "WOUND" then
         Wound(plate, unit, flagText, amount, school, now)
+        ns.Owner.NoteHit(now)
     elseif MISSES[event] then
         Tracker.OnMiss(plate, now)
         Miss(plate, unit, event, now)
