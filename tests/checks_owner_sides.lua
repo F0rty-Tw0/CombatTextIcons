@@ -76,7 +76,10 @@ return function(T)
         After({ "Lh1", 8 }, "Lh1") == "1" and After({ "1hL", 8 }, "1hL2") == "1")
     Check("sides: nor is that heal's own line, and the hit's side is learned beside it",
         After({ "L1", 8 }, "LhH1") == "1" and After({ "L1hH", 8 }, "1L2") == "2")
+    Check("sides: nor is it beside a stranger's hit", After({ "L1", 8 }, "LhH12") == "1")
+    Check("sides: five drains like that keep the sides", After({ "L1", 8 }, { "LhH12", 5 }, "1L2") == "2")
     Check("sides: another line between is: the hit is that one's", After({ "L1", 8 }, "1LT2") == "2")
+    Check("sides: so is a miss's line", After({ "L1", 8 }, "LD12") == "")
     Check("sides: five lines without a hit forget them", After({ "1L", 60 }, { "L", 5 }, "1L2") == "")
     Check("sides: four don't", After({ "1L", 60 }, { "L", 4 }, "1L2") == "1")
 
@@ -93,6 +96,17 @@ return function(T)
         Check("sides: a hit's line beside a heal only is alone, not tied", rig.told[1] == "alone")
     end
 
+    do
+        local _, rig = After({ "Hh", 8 }, "")
+        rig.ns.Owner.Heal("player", 500)
+        rig.ns.Owner.Line(0, 500, "heal")
+        rig.ns.Owner.Heal("player", 500)
+        rig.ns.Owner.Flush(500.1)
+        Check("sides: a heal's line learns its side as well",
+            rig.ns.Owner.HealOwned(500, 1) == false and rig.ns.Owner.HealOwned(500, 2) == true)
+    end
+
+    Check("batches: the first frame sent apart says nothing beside its lines either", After("123LL") == "")
     Check("batches: until five the hit beside the line is yours", After({ "12LL", 4 }, "12L") == "2")
     Check("batches: then beside says nothing", After({ "12LL", 5 }, "12L") == "")
     Check("batches: as many lines as hits still own them all", After({ "12LL", 5 }, "12LL") == "1 2")

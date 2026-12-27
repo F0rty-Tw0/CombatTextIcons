@@ -98,9 +98,10 @@ local function Distance(line, item)
     return distance > 0 and IsSame(item.now, line.now) and distance or nil
 end
 
--- The index of the event a line with a known side takes: the nearest one there it can pair with, if untaken and no other
--- line stands between. A heal may: a drain's hit and its line can have the drain's own heal between them. An event the line
--- has to itself (OwnerSides.Mark) is its own on either side: one spell of a colour may come the other way round.
+-- The index of the event a line with a known side takes: the nearest one there it can pair with, if untaken and no line
+-- stands between that may want it too, or a miss's. Your drain's own heal and that heal's line may stand between its hit and
+-- its line. An event the line has to itself (OwnerSides.Mark) is its own on either side: one spell of a colour may come the
+-- other way round.
 local function TakeSide(line, lines, events, taken)
     local nearest, best = math.huge, nil
     for index, event in ipairs(events) do
@@ -108,8 +109,10 @@ local function TakeSide(line, lines, events, taken)
         local distance = CanPair(line, event) and Distance(line, event)
         if distance and distance < nearest then nearest, best = distance, index end
     end
+    if not best then return nil end
     for _, other in ipairs(lines) do
-        if (Distance(line, other) or math.huge) < nearest then return nil end
+        local isRival = other.missed or CanPair(other, events[best])
+        if isRival and (Distance(line, other) or math.huge) < nearest then return nil end
     end
 
     return not taken[best] and best or nil
