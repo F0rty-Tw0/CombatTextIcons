@@ -479,6 +479,15 @@ return function(T)
             Check("kinds: the next fight may prove it again: " .. name, ns.Owner.IsActive() == true)
 
             Fresh()
+            for index = 1, 60 do
+                local t = 20 + index
+                if index % 2 == 0 then Hit(ns, S, t) Line(ns, S, t) else Line(ns, S, t) Hit(ns, S, t) end
+                Settle(ns, S, t + 0.4)
+            end
+            for index = 1, 20 do Tie(90 + index) end
+            Check("kinds: paired lines save nothing up for later tied ones: " .. name, ns.Owner.IsActive() == false)
+
+            Fresh()
             for _ = 1, 40 do Hit(ns, S, 20) end
             for _ = 1, 30 do Line(ns, S, 20) end
             Settle(ns, S, 20.4)
