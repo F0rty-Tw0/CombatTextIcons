@@ -110,7 +110,7 @@ return function(T)
     end
 
     -- Releases one stamp: `events` in arrival order, "L" a direct line, "M" a swing's, "D" a dodged swing's, "h" a heal on
-    -- a mate, else a hit { unit, school, target, flag }. Returns the units of the hits Owner released as yours, joined by " ".
+    -- a mate, "m" a dodge event on an enemy, else a hit { unit, school, target, flag }. Returns the units of the hits Owner released as yours, joined by " ".
     local function Release(events, own)
         local rig = Kinds()
         rig.ns.Locked.Schools = function() return own or {} end
@@ -119,6 +119,9 @@ return function(T)
             elseif event == "M" then rig.Line(100, "melee", false)
             elseif event == "D" then rig.Line(100, "melee", true)
             elseif event == "h" then rig.ns.Owner.Heal("party1", 100)
+            elseif event == "m" then
+                rig.S.now = 100
+                rig.ns.Core.UNIT_COMBAT("nameplate4", "DODGE", "", 0, 1)
             else
                 rig.S.target = event[3] and event[1] or nil
                 rig.Hit(100, event[1], SECRET, event[2], event[4])
@@ -156,6 +159,12 @@ return function(T)
             Release({ absorbed, "L", B, "D" }) == "" and Release({ absorbed, "h", "D" }) == "")
         Check("owner ties: an absorbed hit of yours is, with its line beside it", Release({ B, "L", absorbed, "D" }) == "2 1")
         Check("owner ties: of more hits than lines, none beside the line is yours", Release({ A, B, "h", "L" }) == "")
+        for _, flag in ipairs({ "ABSORB", "BLOCK", "RESIST" }) do
+            local hit = { "nameplate1", 1, nil, flag }
+            Check("owner ties: a miss's line owns the hit beside it, but none in the frame of a dodge: " .. flag,
+                Release({ hit, "D" }) == "1" and Release({ hit, "D", "m" }) == "" and Release({ "m", "D", hit }) == "")
+        end
+        Check("owner ties: a dodge takes nothing from a hit's line", Release({ A, "L", "m" }) == "1")
     end
 
     do

@@ -51,12 +51,13 @@ local HEAL_KINDS = { heal = true, hot = true }
 local MITIGATED = { ABSORB = true, BLOCK = true, RESIST = true }
 
 -- Whether the line can be the event's, by the line's kind (LogFilter.Kind; nil under another filter: any event). A
--- heal's line goes with a heal, any other with a hit, and a miss with a hit that was absorbed, blocked or resisted.
+-- heal's line goes with a heal, any other with a hit, and a miss with a hit that was absorbed, blocked or resisted,
+-- unless a dodge, parry or miss came on its stamp (`dodged`): the line may be that one's, and the hit a stranger's.
 local function CanPair(line, event)
     if line.kind == nil then return true end
     if HEAL_KINDS[line.kind] then return event.kind == "heal" end
 
-    return event.kind == "hit" and (not line.missed or MITIGATED[event.flagText] == true)
+    return event.kind == "hit" and (not line.missed or not line.dodged and MITIGATED[event.flagText] == true)
 end
 
 local function IsBeside(line, event)
@@ -190,6 +191,7 @@ local decided = {} -- decided[at][index] = whether a line owned the index-th hea
 local stops = {} -- channel stops held behind a hit on their stamp: { now, castGUID }, oldest first
 local flushing = false
 local arrivals = 0 -- lines, hits and heals so far: the last one's `seq`
+local missAt -- the stamp of the last dodge, parry or miss on an enemy, anyone's
 
 local function NextSeq()
     arrivals = arrivals + 1
@@ -248,6 +250,11 @@ function Owner.Hit(plate, unit, flagText, amount, school, now)
     ns.PlayerHits.QueueFlush()
 end
 
+-- A dodge, parry or miss on an enemy at `now`: the lines of a miss on that stamp own no hit (CanPair).
+function Owner.NoteMiss(now)
+    missAt = now
+end
+
 -- How many heals on you already sit on the stamp, held or decided.
 local function CountOnYou(now)
     local held = Select(heals, function(heal) return heal.onYou and heal.now == now end)
@@ -296,6 +303,7 @@ local function PassOneSettled(cut)
     local settledHeals = Select(heals, function(heal) return heal.now < cut end)
     local events = Select(hits, function(hit) return not hit.owned and hit.now < cut end)
     for _, heal in ipairs(settledHeals) do events[#events + 1] = heal end
+    for _, line in ipairs(settledLines) do line.dodged = missAt ~= nil and IsSame(line.now, missAt) end
     local taken = {}
     PassOne(settledLines, events, Own(), taken, {})
     CountPairs(settledLines, taken)

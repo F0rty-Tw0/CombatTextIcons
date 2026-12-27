@@ -1013,6 +1013,7 @@ local function EnemyHit(unit, event, flagText, amount, school, now)
         Wound(plate, unit, flagText, amount, school, now)
         ns.Owner.NoteHit(now)
     elseif MISSES[event] then
+        ns.Owner.NoteMiss(now)
         Tracker.OnMiss(plate, now)
         Miss(plate, unit, event, now)
     end
