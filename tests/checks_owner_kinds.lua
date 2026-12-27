@@ -374,6 +374,15 @@ return function(T)
         EndFrame(S)
         Check("kinds: nor does the end of the frame /cti off was typed in", log.on == false and S.cvars[DAMAGE] == "1")
         SlashCmdList.COMBATTEXTICONS("on")
+        for name, Undo in pairs({ ["a new zone"] = function() ns.Core.PLAYER_ENTERING_WORLD() end,
+            ["/cti off"] = function() SlashCmdList.COMBATTEXTICONS("off") end }) do
+            ns, S = Live(120107, true)
+            for index = 1, 5 do Hit(ns, S, 10 + index) Line(ns, S, 10 + index) end
+            Undo()
+            EndFrame(S)
+            Check("kinds: in the frame of the fifth stamp it stops the proof: " .. name,
+                ns.Owner.IsActive() == false and S.cvars[DAMAGE] == "1")
+        end
 
         for name, grouped in pairs({ group = true, solo = false }) do
             local function Fresh()
@@ -437,6 +446,14 @@ return function(T)
                 Settle(ns, S, 20.4 + index)
             end
             Check("kinds: one line in four without a hit keeps it: " .. name, ns.Owner.IsActive() == true)
+
+            Fresh()
+            for index = 1, 210 do
+                Line(ns, S, 20 + index)
+                if index % 7 ~= 0 and index % 7 ~= 3 then Hit(ns, S, 20 + index) end
+                Settle(ns, S, 20.4 + index)
+            end
+            Check("kinds: so do two in seven: " .. name, ns.Owner.IsActive() == true)
 
             UnitClass = function() return "Name", "PRIEST" end
             -- the fight ends, or the group changes, between two events of one frame: the frame still settles whole
@@ -629,6 +646,8 @@ return function(T)
         local before = fresh.Owner.Active()
         QUICKBUTTON_NAME_MY_ACTIONS = "Meine Aktionen"
         Check("kinds: \"My actions\" is known by the game's own word for it", not before and fresh.Owner.Active() == true)
+        fresh.Owner.LinesOff()
+        Check("kinds: /cti off ends Owner under it too", fresh.Owner.Active() == false)
         QUICKBUTTON_NAME_MY_ACTIONS = nil
         T.CombatLogClear()
     end
