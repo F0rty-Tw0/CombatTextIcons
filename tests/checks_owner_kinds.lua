@@ -289,11 +289,20 @@ return function(T)
             S.now = t
             ns.Core.COMBAT_LOG_MESSAGE("x", "direct", false, nil, 0)
         end
-        local function Hit(ns, S, t)
+        local function Hit(ns, S, t, unit)
             S.now = t
-            ns.Core.UNIT_COMBAT("nameplate1", "WOUND", "", SECRET, 1)
+            ns.Core.UNIT_COMBAT(unit or "nameplate1", "WOUND", "", SECRET, 1)
+        end
+        -- The frame's end: the timers queued for it run.
+        local function EndFrame(S)
+            local timers = S.timers
+            S.timers = {}
+            for _, timer in ipairs(timers) do
+                if timer.delay == 0 then timer.fn() else S.timers[#S.timers + 1] = timer end
+            end
         end
         local function Settle(ns, S, t)
+            EndFrame(S)
             S.now = t
             ns.Owner.Flush(t)
             ns.Core.FlushMates(t)
@@ -320,6 +329,8 @@ return function(T)
         for index = 1, 3 do Hit(ns, S, 27 + index) Line(ns, S, 27 + index) end
         Check("kinds: four in a row since then are not enough either", ns.Owner.IsActive() == false)
         Hit(ns, S, 32) Line(ns, S, 32)
+        Check("kinds: the fifth waits for its frame's end", ns.Owner.IsActive() == false)
+        EndFrame(S)
         Check("kinds: the fifth turns Owner on and Blizzard's damage off",
             ns.Owner.IsActive() == true and S.cvars[DAMAGE] == "0")
         Check("kinds: that line waits for no hit", ns.Owner.Waiting() == false)
@@ -345,6 +356,14 @@ return function(T)
         SlashCmdList.COMBATTEXTICONS("off")
         ns.Core.PLAYER_ENTERING_WORLD()
         Check("kinds: with the addon off a new zone leaves the lines off", log.on == false and S.cvars[DAMAGE] == "1")
+        ns.Core.GROUP_ROSTER_UPDATE()
+        Check("kinds: nor does a change of the group switch them on", log.on == false and S.cvars[DAMAGE] == "1")
+        SlashCmdList.COMBATTEXTICONS("on")
+        Prove(ns, S, 80)
+        Hit(ns, S, 90)
+        SlashCmdList.COMBATTEXTICONS("off")
+        EndFrame(S)
+        Check("kinds: nor does the end of the frame /cti off was typed in", log.on == false and S.cvars[DAMAGE] == "1")
         SlashCmdList.COMBATTEXTICONS("on")
 
         for name, grouped in pairs({ group = true, solo = false }) do
@@ -393,6 +412,40 @@ return function(T)
                 Settle(ns, S, 20.4 + index)
             end
             Check("kinds: a hit on every third line's stamp doesn't save the proof: " .. name, ns.Owner.IsActive() == false)
+
+            Fresh()
+            for index = 1, 60 do
+                Line(ns, S, 20 + index)
+                if index % 2 == 0 then Hit(ns, S, 20 + index) end
+                Settle(ns, S, 20.4 + index)
+            end
+            Check("kinds: a hit on every second line's stamp doesn't either: " .. name, ns.Owner.IsActive() == false)
+
+            Fresh()
+            for index = 1, 200 do
+                Line(ns, S, 20 + index)
+                if index % 4 ~= 0 then Hit(ns, S, 20 + index) end
+                Settle(ns, S, 20.4 + index)
+            end
+            Check("kinds: one line in four without a hit keeps it: " .. name, ns.Owner.IsActive() == true)
+
+            Fresh()
+            for _ = 1, 9 do Line(ns, S, 20) end
+            Settle(ns, S, 20.4)
+            Prove(ns, S, 30)
+            Line(ns, S, 40)
+            Settle(ns, S, 40.2)
+            Check("kinds: a new proof forgets the old lines without a hit: " .. name, ns.Owner.IsActive() == true)
+
+            -- two of your hits and their lines complete the proof, then a stranger's hit lands on the stamp
+            ns, S = Live(120107, grouped)
+            for index = 1, 4 do Hit(ns, S, 10 + index) Line(ns, S, 10 + index) end
+            local owned = 0
+            ns.HitRoute.Route = function() owned = owned + 1 end
+            Hit(ns, S, 15) Hit(ns, S, 15) Line(ns, S, 15) Line(ns, S, 15) Hit(ns, S, 15, "nameplate2")
+            Settle(ns, S, 15.2)
+            Check("kinds: a line of the proof's last stamp takes no later hit: " .. name,
+                owned == 0 and ns.Owner.IsActive() == true)
 
             drawn = Fresh()
             for index = 1, 2 do
