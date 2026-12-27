@@ -312,12 +312,13 @@ local function Decide(heal)
 end
 
 -- The kinds a hit owned by `line` may be, as a set: those of every line of a hit on the line's stamp, since two lines
--- there don't tell which hit is whose. Nil when the lines carry no kind.
+-- there don't tell which hit is whose. Nil when the line carries no kind; one from before our filter was picked adds none.
 local function Kinds(line, all)
     if line.kind == nil then return nil end
     local kinds = {}
     for _, other in ipairs(all) do
-        if IsSame(other.now, line.now) and not HEAL_KINDS[other.kind] then kinds[other.kind] = true end
+        local isHit = other.kind and not HEAL_KINDS[other.kind]
+        if isHit and IsSame(other.now, line.now) then kinds[other.kind] = true end
     end
 
     return kinds

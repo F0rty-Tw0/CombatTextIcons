@@ -92,6 +92,7 @@ return function(T)
         Check("sides: a tick's line takes no hit of the frame before", rig.Stamp("T") == "" and rig.told[1] == "alone")
         Check("sides: a line from before our filter was picked breaks nothing",
             rig.Stamp("M1") == "1" and rig.Stamp("1T") == "1")
+        Check("sides: nor does one beside a line of ours that found its hit", After("L1M") == "1" and After("L1M2") == "1 2")
         rig = select(2, After("Lh")) -- a new rig takes over the client's stubs, so it comes last
         Check("sides: a hit's line beside a heal only is alone, not tied", rig.told[1] == "alone")
     end
@@ -104,6 +105,19 @@ return function(T)
         rig.ns.Owner.Flush(500.1)
         Check("sides: a heal's line learns its side as well",
             rig.ns.Owner.HealOwned(500, 1) == false and rig.ns.Owner.HealOwned(500, 2) == true)
+    end
+
+    do
+        local _, rig = After({ "1L", 8 }, { "Hh", 8 }, "")
+        local Owner = rig.ns.Owner
+        rig.Hit(500, "nameplate1", SECRET)
+        Owner.Line(0, 500, "heal")
+        Owner.Line(0, 500, "direct")
+        Owner.Heal("player", 500)
+        Owner.Heal("player", 500)
+        Owner.Flush(500.1)
+        Check("sides: a hit's line between a heal's line and its heal is no hindrance",
+            Owner.HealOwned(500, 1) == true and Owner.HealOwned(500, 2) == false)
     end
 
     Check("batches: the first frame sent apart says nothing beside its lines either", After("123LL") == "")
