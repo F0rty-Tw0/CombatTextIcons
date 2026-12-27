@@ -35,7 +35,7 @@ ns.Locked = Locked
 
 local DELAY_TOL = 0.15 -- how far a delay may be from the lock (the window measured on the 2026-11-05 Forever captures)
 local KEPT_HITS = 6    -- delays a lockless key keeps
-local OTHER_HITS = 3 -- hits of one school its lock named that make a DoT learned under another school wrong
+local OTHER_HITS = 3   -- hits of a cast's lock in one school that shut its other schools out (Locked.HitsOther)
 local BREAK_CASTS = 3  -- casts without a fit that clear a lock
 local FOLLOW = 0.25    -- how far a fit moves the lock toward its delay
 local OWN_WINDOW = 1.5 -- a cast this close before a hit can own its school
@@ -71,7 +71,7 @@ local counts = {}
 -- The last fight's counts, held for Report until the next EndFight replaces them or Carry merges them into `counts`.
 local lastFight = {}
 
--- [spellID][school] = how many hits its cast lock named alone, since load
+-- [spellID][school] = how many hits its cast lock fit, since load
 local hitsBySchool = {}
 
 local function Clear(set)
@@ -460,7 +460,8 @@ local function CountHit(spellID, school)
 end
 
 -- Whether the spell's casts hit another school than `school`: OTHER_HITS hits there, and more than twice those in
--- `school`. A DoT learned under `school` is then another spell's (HitRoute).
+-- `school`. A hit of `school` is then not its cast's (Observe: a proc that lands with every Lightning Bolt), and a DoT
+-- learned under `school` is another spell's (HitRoute).
 function Locked.HitsOther(spellID, school)
     local counts = hitsBySchool[spellID] or {}
     local most = 0
@@ -491,7 +492,8 @@ function Locked.Observe(plate, school, now, kinds)
         local mayLock = not kinds or kinds.direct or kinds.ranged or ns.Flat.Channelled(spellID)
         local entry = mayLock and not OwnsOtherSchool(spellID, school)
             and ObserveLock(plate, spellID, school, now, castTime, forms)
-        if entry then
+        if entry then CountHit(spellID, school) end
+        if entry and not Locked.HitsOther(spellID, school) then
             fitting[spellID] = castTime
             lockFitting[spellID] = entry
         end
@@ -522,7 +524,6 @@ function Locked.Observe(plate, school, now, kinds)
         Settle(lockFitting[sole])
         Mark(sole, fitting[sole], plate)
         Inherit(sole, school, lockFitting[sole].lock)
-        CountHit(sole, school)
     end
     if slots[sole] then Ticks.Take(sole, slots[sole]) end
 

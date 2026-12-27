@@ -217,6 +217,24 @@ return function(T)
     end
 
     do
+        -- a proc of another school that lands a fixed time after some Lightning Bolts is not the bolt's
+        local BOLT, NATURE, PROC = 188196, 8, 106
+        local rig = Rig({ interface = 120107, solo = true, off = true })
+        local Locked, plate = rig.ns.Locked, rig.Plate("nameplate1")
+        -- nine bolts that hit 0.5 s after the cast, the last two with the proc 0.1 s later
+        for index = 1, 9 do
+            local at = 400 + 10 * index
+            Locked.NoteCast(BOLT, at, plate)
+            Locked.Observe(plate, NATURE, at + 0.5)
+            if index >= 8 then Locked.Observe(plate, PROC, at + 0.6) end
+        end
+        Locked.NoteCast(BOLT, 500, plate)
+        Check("own school: a proc timed like Lightning Bolt's hits doesn't take its name",
+            Locked.Observe(plate, PROC, 500.6) == nil)
+        Check("own school: and the bolt keeps it", Locked.Observe(plate, NATURE, 500.62) == BOLT)
+    end
+
+    do
         -- our filter turns Owner on wherever amounts are secret, once three stamps with a line and a hit prove it works
         local DAMAGE = "floatingCombatTextCombatDamage_v2"
         local function Live(interface, group, raid)
