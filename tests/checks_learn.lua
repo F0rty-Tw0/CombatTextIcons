@@ -58,7 +58,7 @@ return function(T)
         local handle = assert(io.open(T.Root .. "/CombatTextIcons.toc", "rb"))
         local toc = handle:read("a")
         handle:close()
-        Check("toc: Interface 120105, 16001", toc:find("## Interface: 120105, 16001", 1, true) ~= nil)
+        Check("toc: Interface 120107, 16001", toc:find("## Interface: 120107, 16001", 1, true) ~= nil)
         Check("toc: per-character saved variable",
             toc:find("## SavedVariablesPerCharacter: CombatTextIconsCharDB", 1, true) ~= nil)
 

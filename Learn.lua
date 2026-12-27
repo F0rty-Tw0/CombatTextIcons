@@ -26,6 +26,20 @@ local interface = select(4, GetBuildInfo())
 ns.IsForever = type(interface) == "number" and interface >= 16000 and interface <= 19999
 if ns.IsForever then ns.Spells = {} end
 
+-- Whether hit amounts are secret on this client: always on Forever and, since 12.1.5 build 70783 (2026-11-04), on
+-- retail (Blizzard's API docs mark UNIT_COMBAT's amount SecretValue). Retail starts from its interface version and
+-- follows the amounts UNIT_COMBAT brings (ns.NoteAmount), so a build that shows them again goes back to the plain routes.
+local secretAmounts = type(interface) == "number" and interface >= 120107
+function ns.SecretAmounts() return ns.IsForever or secretAmounts end
+
+-- An amount UNIT_COMBAT brought; returns true when it changed ns.SecretAmounts' answer.
+function ns.NoteAmount(isSecret)
+    if ns.IsForever or secretAmounts == isSecret then return false end
+    secretAmounts = isSecret
+
+    return true
+end
+
 local PERIOD_MIN, PERIOD_MAX = 0.5, 10 -- seconds; anything outside is not a tick rhythm
 local HALF_MIN = PERIOD_MIN / 2        -- a halved birth's ticks (Streams' HalfTicks) may come this fast
 local MAX_MISSES = 2                   -- consecutive tickless casts that drop a learned spell
@@ -523,7 +537,8 @@ local function SharedStamp(stream)
 end
 
 function Learn.OnBirth(key, stream, now)
-    if stream.wide then return end
+    -- retail with secret amounts: no read ever strikes a wrong rhythm (the tallies are 0), so none is learned
+    if stream.wide or (ns.SecretAmounts() and not ns.IsForever) then return end
     local owners = stream.owners
     local ownChannel = #owners == 1 and stream.ownerKind and stream.ownerKind[owners[1]] == "channel"
     if Frozen() and not ownChannel then return end
