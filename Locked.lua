@@ -71,7 +71,7 @@ local counts = {}
 -- The last fight's counts, held for Report until the next EndFight replaces them or Carry merges them into `counts`.
 local lastFight = {}
 
--- [spellID][school] = how many hits its cast lock fit, since load
+-- [spellID][school] = how many hits its cast lock alone fit, since load
 local hitsBySchool = {}
 
 local function Clear(set)
@@ -453,23 +453,27 @@ local function Inherit(spellID, school, lock)
     inherited[spellID][school] = lock
 end
 
-local function CountHit(spellID, school)
-    local counts = hitsBySchool[spellID] or {}
-    counts[school] = (counts[school] or 0) + 1
-    hitsBySchool[spellID] = counts
+-- Counts a hit for the one spell whose cast lock it fits. With two, it may be either's: SW:P cast 1.5 s before each Smite
+-- formed a lock on Smite's hits, and counting them made SW:P a holy spell and dropped its DoT.
+local function CountHit(lockFits, school)
+    if #lockFits ~= 1 then return end
+    local spellID = lockFits[1]
+    local bySchool = hitsBySchool[spellID] or {}
+    bySchool[school] = (bySchool[school] or 0) + 1
+    hitsBySchool[spellID] = bySchool
 end
 
 -- Whether the spell's casts hit another school than `school`: OTHER_HITS hits there, and more than twice those in
 -- `school`. A hit of `school` is then not its cast's (Observe: a proc that lands with every Lightning Bolt), and a DoT
 -- learned under `school` is another spell's (HitRoute).
 function Locked.HitsOther(spellID, school)
-    local counts = hitsBySchool[spellID] or {}
+    local bySchool = hitsBySchool[spellID] or {}
     local most = 0
-    for other, count in pairs(counts) do
+    for other, count in pairs(bySchool) do
         if other ~= school then most = math.max(most, count) end
     end
 
-    return most >= OTHER_HITS and most > 2 * (counts[school] or 0)
+    return most >= OTHER_HITS and most > 2 * (bySchool[school] or 0)
 end
 
 -- A solo secret hit of `school` on `plate` at `now`: `sole, fits, byLock` (byLock: the sole fit is its cast lock, a
@@ -487,17 +491,18 @@ function Locked.Observe(plate, school, now, kinds)
     local lockFitting = {}
     ReadOwnSchools(school, now, fitting)
 
-    local forms = {}
+    local forms, lockFits = {}, {}
     for spellID, castTime in pairs(casts) do
         local mayLock = not kinds or kinds.direct or kinds.ranged or ns.Flat.Channelled(spellID)
         local entry = mayLock and not OwnsOtherSchool(spellID, school)
             and ObserveLock(plate, spellID, school, now, castTime, forms)
-        if entry then CountHit(spellID, school) end
+        if entry then lockFits[#lockFits + 1] = spellID end
         if entry and not Locked.HitsOther(spellID, school) then
             fitting[spellID] = castTime
             lockFitting[spellID] = entry
         end
     end
+    CountHit(lockFits, school)
 
     -- a cast that already named its hit on this plate owns no second one, so it keeps no tick out (Ticks.Fits)
     local spent = {}

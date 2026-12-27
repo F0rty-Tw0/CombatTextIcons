@@ -222,6 +222,32 @@ return function(T)
     end
 
     do
+        -- SW:P cast 1.5 s before each Smite: Smite's hits fit both cast locks and must not count as SW:P's
+        for name, interface in pairs({ retail = 120107, Forever = 16001 }) do
+            local rig = Rig({ interface = interface })
+            UnitClass = function() return "Name", "PRIEST" end
+            local function Hit(t, school, kind)
+                rig.S.now = t
+                local hit = rig.Snap(t, "nameplate1", SECRET, school, true)
+                hit.kinds = { [kind] = true }
+
+                return rig.Route(hit)
+            end
+            local texture
+            for index = 1, 8 do
+                local at = 100 + 20 * index
+                rig.Cast(at, "nameplate1", SWP)
+                rig.Cast(at + 1.5, "nameplate1", 585)
+                Hit(at + 1.52, 2, "direct")
+                texture = Hit(at + P, 32, "tick")
+            end
+            Check("own school: SW:P keeps its ticks in a steady rotation with Smite: " .. name,
+                texture == "tex:" .. SWP and rig.ns.Learn.Get(SWP) ~= nil)
+            UnitClass = nil
+        end
+    end
+
+    do
         -- a proc of another school that lands a fixed time after some Lightning Bolts is not the bolt's
         local BOLT, NATURE, PROC = 188196, 8, 106
         local rig = Rig({ interface = 120107, solo = true, off = true })
