@@ -117,8 +117,9 @@ function Ledger.Start(now, grouped)
         lines = ns.SecretAmounts() and { state = ns.Owner.State() } or nil }
 end
 
--- Counts one Combat Log fact in the fight's record: a line arrived, was of our own filter (ours), found its hit (paired)
--- or not (alone), or a hit had no line (hidden). The saved fights so tell whether the lines work on a client.
+-- Counts one Combat Log fact in the fight's record: a line arrived, was of our own filter (ours), found its hit (paired),
+-- none (alone) or several to choose from (tied), or a hit had no line (hidden). The saved fights so tell whether the lines
+-- work on a client.
 function Ledger.CountLine(key)
     local record = current and current.lines
     if record then record[key] = (record[key] or 0) + 1 end

@@ -40,6 +40,7 @@ HitRoute.lua
 TowHold.lua
 PlayerHits.lua
 LogFilter.lua
+OwnerSides.lua
 Owner.lua
 OwnerActive.lua
 BlizzardText.lua

@@ -13,7 +13,7 @@ return function(T)
         local ns = rig.ns
         rig.routed = {}
         ns.LogFilter.IsLive = function() return not opts.other end
-        ns.LogFilter.Kind = function(kind, missed) return kind, missed end
+        ns.LogFilter.Kind = function(kind, missed) return kind, missed, kind end
         ns.HitRoute.Route = function(hit) rig.routed[#rig.routed + 1] = hit end
 
         function rig.Line(t, kind, missed)
@@ -289,7 +289,7 @@ return function(T)
             local log = T.CombatLogLive()
             IsInRaid = function() return raid == true end
             ns.LogFilter.IsLive = function() return true end
-            ns.LogFilter.Kind = function(kind, missed) return kind, missed end
+            ns.LogFilter.Kind = function(kind, missed) return kind, missed, kind end
             ns.Core.GROUP_ROSTER_UPDATE()
 
             return ns, T.State(), log
@@ -455,6 +455,87 @@ return function(T)
             end
             Check("kinds: so do two in seven: " .. name, ns.Owner.IsActive() == true)
 
+            -- a line between two like hits can't tell which is its own: that says nothing against the lines
+            local function Tie(t)
+                Hit(ns, S, t) Line(ns, S, t) Hit(ns, S, t, "nameplate2")
+                Settle(ns, S, t + 0.4)
+            end
+            Fresh()
+            for index = 1, 19 do Tie(20 + index) end
+            Check("kinds: 19 tied lines keep the proof: " .. name, ns.Owner.IsActive() == true)
+            for index = 1, 60 do
+                local t = 40 + 2 * index
+                if index % 2 == 0 then Hit(ns, S, t) Line(ns, S, t) else Line(ns, S, t) Hit(ns, S, t) end -- no known side
+                Settle(ns, S, t + 0.4)
+                Tie(t + 1)
+            end
+            Check("kinds: so do as many tied lines as paired ones: " .. name, ns.Owner.IsActive() == true)
+            Tie(170)
+            Check("kinds: twenty more than those end it: " .. name, ns.Owner.IsActive() == false)
+            for index = 1, 10 do Prove(ns, S, 170 + 10 * index) end
+            Check("kinds: for the rest of the fight: " .. name, ns.Owner.IsActive() == false)
+            ns.Core.PLAYER_REGEN_DISABLED()
+            Prove(ns, S, 300)
+            Check("kinds: the next fight may prove it again: " .. name, ns.Owner.IsActive() == true)
+
+            Fresh()
+            for _ = 1, 40 do Hit(ns, S, 20) end
+            for _ = 1, 30 do Line(ns, S, 20) end
+            Settle(ns, S, 20.4)
+            local ended = ns.Owner.IsActive() == false
+            ns.Core.PLAYER_REGEN_DISABLED()
+            Prove(ns, S, 30)
+            for index = 1, 15 do Tie(40 + index) end
+            Check("kinds: a new proof forgets the old tied lines: " .. name, ended and ns.Owner.IsActive() == true)
+
+            -- a line whose hit can't be among those there is alone, not tied
+            Fresh()
+            for index = 1, 10 do Hit(ns, S, 20 + index) Line(ns, S, 20 + index) Line(ns, S, 20 + index) Settle(ns, S, 20.4 + index) end
+            Check("kinds: a line whose stamp's hits are all owned is alone: " .. name, ns.Owner.IsActive() == false)
+            Fresh()
+            for index = 1, 8 do Hit(ns, S, 20 + index) Line(ns, S, 20 + index) Settle(ns, S, 20.4 + index) end
+            for index = 1, 5 do Line(ns, S, 30 + index) Hit(ns, S, 30 + index) Hit(ns, S, 30 + index) Settle(ns, S, 30.4 + index) end
+            Check("kinds: so is one with hits on the wrong side only: " .. name, ns.Owner.IsActive() == false)
+
+            -- lines a frame late land on strangers' hits in a crowd: each lost proof makes the next one harder
+            local function Lose(t)
+                for index = 1, 5 do Line(ns, S, t + index) end
+                Settle(ns, S, t + 5.4)
+            end
+            Fresh()
+            Lose(20)
+            Prove(ns, S, 30)
+            local once = ns.Owner.IsActive()
+            Prove(ns, S, 40)
+            Check("kinds: a lost proof takes ten stamps the next time: " .. name, not once and ns.Owner.IsActive() == true)
+            Fresh()
+            for _ = 1, 15 do Line(ns, S, 20) end
+            Settle(ns, S, 20.4)
+            for part = 1, 2 do Prove(ns, S, 20 + 10 * part) end
+            Check("kinds: fifteen lone lines in one frame lose it only once: " .. name, ns.Owner.IsActive() == true)
+            Fresh()
+            for index = 1, 19 do Tie(20 + index) end
+            Hit(ns, S, 41) Line(ns, S, 41) Hit(ns, S, 41, "nameplate2")
+            Lose(41)
+            for part = 1, 9 do Prove(ns, S, 41 + 10 * part) end
+            Check("kinds: lone lines after the last tie don't bring it back: " .. name, ns.Owner.IsActive() == false)
+            Fresh()
+            Lose(20)
+            for part = 1, 2 do Prove(ns, S, 20 + 10 * part) end
+            for index = 1, 4 do
+                Lose(60 * index)
+                for part = 1, 8 do Prove(ns, S, 60 * index + 5 + 5 * part) end
+            end
+            Lose(300)
+            for part = 1, 7 do Prove(ns, S, 305 + 5 * part) end
+            local early = ns.Owner.IsActive()
+            Prove(ns, S, 345)
+            Check("kinds: and never more than forty: " .. name, not early and ns.Owner.IsActive() == true)
+            Lose(400)
+            ns.Core.PLAYER_ENTERING_WORLD()
+            Prove(ns, S, 410)
+            Check("kinds: five are enough again in a new zone: " .. name, ns.Owner.IsActive() == true)
+
             UnitClass = function() return "Name", "PRIEST" end
             -- the fight ends, or the group changes, between two events of one frame: the frame still settles whole
             for _, event in ipairs({ "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE" }) do
@@ -514,6 +595,7 @@ return function(T)
             Fresh()
             for _ = 1, 9 do Line(ns, S, 20) end
             Settle(ns, S, 20.4)
+            ns.Core.PLAYER_REGEN_DISABLED()
             Prove(ns, S, 30)
             Line(ns, S, 40)
             Settle(ns, S, 40.2)
@@ -561,6 +643,15 @@ return function(T)
         local record = ns.Ledger.Current().lines
         Check("kinds: the fight's record counts the lines and their hits",
             record.arrived == 6 and record.ours == 6 and record.paired == 1 and record.state:find("filter=true", 1, true) ~= nil)
+        Hit(ns, S, 21) Line(ns, S, 21) Hit(ns, S, 21, "nameplate2")
+        Settle(ns, S, 21.2)
+        Check("kinds: a line that could not tell counts as tied, not alone", record.tied == 1 and record.alone == nil)
+        Check("kinds: the record holds the sides, and \"?\" where the client doesn't say if it keeps lines back",
+            record.state:find("sides=? restricted=?", 1, true) ~= nil)
+        C_CombatLog.IsCombatLogRestricted = function() return true end
+        Check("kinds: and its answer where it does", ns.Owner.State():find("restricted=true", 1, true) ~= nil)
+        C_CombatLog.IsCombatLogRestricted = function() return T.Secret(true) end
+        Check("kinds: a secret answer is \"?\" too", ns.Owner.State():find("restricted=?", 1, true) ~= nil)
 
         for name, where in pairs({ raid = { 120107, true, true }, ["retail solo"] = { 120107, false },
             ["Forever solo"] = { 16001, false }, ["Forever raid"] = { 16001, true, true } }) do

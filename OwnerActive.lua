@@ -10,8 +10,10 @@ local Owner = ns.Owner
 local CAST_LIMIT = 3 -- casts with no line in between that mean the lines have stopped
 local CHECK_DELAY = 2 -- seconds after the third cast before a missing line counts as dead
 local PROOF_PAIRS = 5 -- line stamps in a row with an enemy hit on them that prove the lines come with the hits
+local MAX_PROOF_PAIRS = 40 -- each proof lost to lone lines doubles the stamps the next one takes, up to this
 local LONE_COST = 2 -- what a hit line without a hit adds to `lone`; one with a hit takes 1 off
 local LONE_LIMIT = 10 -- `lone` here ends the proof: five in a row, or in the long run more than one line in three
+local TIE_LIMIT = 20 -- `ties` here ends it for the fight: in the long run more tied lines than ones that found their hit
 
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
@@ -26,11 +28,26 @@ local proven = false
 local proofs, provedAt = 0, nil -- the stamps that count towards the proof, and the last of them
 local hitAt, lineAt -- the stamps of the last enemy hit and hit line while Owner was off
 local lone = 0 -- how far the hit lines that found no hit outweigh those that did (LONE_COST); never below 0
+local ties = 0 -- how far the tied lines outweigh those that found their hit; never below 0
+local needed = PROOF_PAIRS -- how many stamps the next proof takes; math.huge: none in this fight
 local checkQueued = false
 
 local function DropProof()
-    proven, proofs, lone = false, 0, 0
+    proven, proofs, lone, ties = false, 0, 0, 0
     provedAt, hitAt, lineAt = nil, nil, nil
+end
+
+-- Lines mostly alone or tied would hide your hits, so their proof ends. Lone: the lines may come a frame late, and in a
+-- crowd those soon land on strangers' hits again, so the next proof takes twice as many stamps. Or a wrong side was
+-- learned. Tied: this crowd stays too dense for these lines, so Blizzard's numbers stay for the rest of the fight.
+-- The rest of a frame that ended the proof still counts its lines here: they end no second one.
+local function CheckProof()
+    local isLone, isTied = lone >= LONE_LIMIT, ties >= TIE_LIMIT
+    if not (isLone or isTied) then return end
+
+    if proven then needed = isTied and math.huge or math.min(2 * needed, MAX_PROOF_PAIRS) end
+    DropProof()
+    if isLone then ns.OwnerSides.Forget() end
 end
 
 local function AreLinesOn()
@@ -145,9 +162,9 @@ end
 
 -- The end of the frame that completed the proof, unless it was dropped since.
 local function Trust()
-    if proofs < PROOF_PAIRS then return end
+    if proofs < needed then return end
 
-    proven, lone = true, 0
+    proven, lone, ties = true, 0, 0
     Owner.Active()
 end
 
@@ -158,7 +175,7 @@ local function Prove()
     if proven or hitAt == nil or hitAt ~= lineAt or hitAt == provedAt then return end
 
     proofs, provedAt = proofs + 1, hitAt
-    if proofs == PROOF_PAIRS then C_Timer.After(0, Trust) end
+    if proofs >= needed then C_Timer.After(0, Trust) end
 end
 
 -- A live line. `at`: its stamp, for a hit line of our own filter while Owner is off. A line stamp that got no hit starts the
@@ -182,24 +199,42 @@ function Owner.NoteHit(at)
     Prove()
 end
 
--- Whether a hit line of our own filter found its hit. Lines that mostly don't would hide your hits: Owner.Flush then asks
--- Active, and Owner is off until they prove themselves again.
-function Owner.OnPair(isPaired)
-    ns.Ledger.CountLine(isPaired and "paired" or "alone")
-    lone = isPaired and math.max(lone - 1, 0) or lone + LONE_COST
-    if lone >= LONE_LIMIT then DropProof() end
+-- What a hit line of our own filter found: its hit (paired), none (alone), or several it could not choose from (tied).
+-- When that ends the proof, Owner.Flush asks Active, and Owner is off until the lines prove themselves again.
+function Owner.OnPair(outcome)
+    ns.Ledger.CountLine(outcome)
+    if outcome == "paired" then lone, ties = math.max(lone - 1, 0), math.max(ties - 1, 0)
+    elseif outcome == "tied" then ties = ties + 1
+    else lone = lone + LONE_COST end
+    CheckProof()
+end
+
+-- A fight starts: a proof takes no longer than the first one. The stamps counted so far stay: they are as good.
+function Owner.StartFight()
+    needed = PROOF_PAIRS
 end
 
 -- A new zone, or the addon switched on: the lines prove themselves again.
 function Owner.EnterWorld()
     DropProof()
+    needed = PROOF_PAIRS
     Owner.Active()
 end
 
--- For the fight's record: the lines' switch, whether our own filter is live, whether Owner is.
+-- Whether the client says it keeps Combat Log lines back; "?" when it doesn't tell.
+local function IsRestricted()
+    local log = C_CombatLog
+    if not (log and log.IsCombatLogRestricted) then return "?" end
+    local ok, restricted = pcall(log.IsCombatLogRestricted)
+
+    return ok and Plain(restricted) and tostring(restricted) or "?"
+end
+
+-- For the fight's record, as it starts: the lines' switch, whether our own filter is live, whether Owner is, the sides
+-- known by then (OwnerSides.State), and whether the client keeps lines back.
 function Owner.State()
-    return string.format("lines=%s filter=%s active=%s", tostring(lastState), tostring(ns.LogFilter.IsLive()),
-        tostring(active))
+    return string.format("lines=%s filter=%s active=%s sides=%s restricted=%s", tostring(lastState),
+        tostring(ns.LogFilter.IsLive()), tostring(active), ns.OwnerSides.State(), IsRestricted())
 end
 
 -- The fight's end. On our own filter the casts add up over fights: a few short ones without a line are dead lines too.

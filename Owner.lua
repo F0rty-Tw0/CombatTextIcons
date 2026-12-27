@@ -6,7 +6,8 @@
 -- (older than the flush's `now`), so a stamp's own hit or line arriving later in the frame keeps its claim.
 -- The lines of our own filter (LogFilter.lua, a line with a kind) pair more strictly, so no stranger's hit passes for
 -- yours: on their own stamp only, and by arrival order, never on a guess (Settle). On all 44 stamps with a line and a hit
--- in the group run of 2026-11-12, each line arrived right before or right after its own hit or heal.
+-- in the group run of 2026-11-12, each line arrived right before or right after its own hit or heal. Which of the two is
+-- learned per colour (OwnerSides.lua); a line whose side is known takes the hit there, or the one it has to itself.
 
 local _, ns = ...
 
@@ -90,25 +91,50 @@ local function BestSame(line, events, own, taken)
     return ties, count
 end
 
+-- How far the event is from the line on the line's known side, or nil when it is on the other side or on another stamp.
+local function Distance(line, item)
+    local distance = (item.seq - line.seq) * line.side
+
+    return distance > 0 and IsSame(item.now, line.now) and distance or nil
+end
+
+-- The index of the event a line with a known side takes: the nearest one there it can pair with, if untaken and no other
+-- line stands between. A heal may: a drain's hit and its line can have the drain's own heal between them. An event the line
+-- has to itself (OwnerSides.Mark) is its own on either side: one spell of a colour may come the other way round.
+local function TakeSide(line, lines, events, taken)
+    local nearest, best = math.huge, nil
+    for index, event in ipairs(events) do
+        if event == line.sole then return index end
+        local distance = CanPair(line, event) and Distance(line, event)
+        if distance and distance < nearest then nearest, best = distance, index end
+    end
+    for _, other in ipairs(lines) do
+        if (Distance(line, other) or math.huge) < nearest then return nil end
+    end
+
+    return not taken[best] and best or nil
+end
+
 -- The index of the event a line takes from `ties`, or nil. `count`: how many events it could take; `left`: how many lines
 -- on the stamp, this one included, still wait for one. With more events than lines some are a stranger's: a line of our
 -- own filter then takes only the one best event right beside it, and a swing's line only a physical one. A miss's line
--- always asks for that: your dodged swing has a line but no hit.
+-- always asks for that: your dodged swing has a line but no hit. Where lines and hits came in batches, beside says nothing.
 local function Settle(line, ties, count, left)
     local best = ties[1]
     if not best or line.kind == nil then return best and best.index end
     if count <= left and not line.missed then return best.index end
-    if #ties > 1 or not IsBeside(line, best.event) then return nil end
+    if #ties > 1 or line.isBatched or not IsBeside(line, best.event) then return nil end
     if line.kind == "melee" and best.event.school ~= PHYSICAL then return nil end
 
     return best.index
 end
 
--- How many unpaired lines of a hit, no miss's, share the `at`th line's stamp and may take `event`.
+-- How many unpaired lines of a hit, no miss's, share the `at`th line's stamp and may take `event`. A line with a known side
+-- has chosen by then (PassOne).
 local function CountLeft(lines, at, event, paired)
     local count = 0
     for index, line in ipairs(lines) do
-        local isOpen = not (paired[index] or line.missed) and IsSame(line.now, lines[at].now)
+        local isOpen = not (paired[index] or line.missed or line.side) and IsSame(line.now, lines[at].now)
         if isOpen and CanPair(line, event) then count = count + 1 end
     end
 
@@ -117,14 +143,19 @@ end
 
 -- Each line takes the best event on its own stamp. A line of our own filter that could not tell asks again once another
 -- took its event: a swing's line takes the physical hit, which leaves one beside the spell's line. A line is clean when
--- it took one and no other event shares the stamp beyond the lines that do.
+-- it took one and no other event shares the stamp beyond the lines that do (only for the checks, and not told of a line
+-- with a known side). The lines with a known side choose first.
 local function PassOne(lines, events, own, taken, clean)
     local paired, isMoving = {}, true
+    for lineIndex, line in ipairs(lines) do
+        local eventIndex = line.side and TakeSide(line, lines, events, taken)
+        if eventIndex then taken[eventIndex], paired[lineIndex] = lineIndex, true end
+    end
     while isMoving do
         isMoving = false
         for lineIndex, line in ipairs(lines) do
             local ties, count = {}, 0
-            if not paired[lineIndex] then ties, count = BestSame(line, events, own, taken) end
+            if not (paired[lineIndex] or line.side) then ties, count = BestSame(line, events, own, taken) end
             local left = ties[1] and CountLeft(lines, lineIndex, ties[1].event, paired) or 0
             local eventIndex = Settle(line, ties, count, left)
             if eventIndex then
@@ -172,7 +203,8 @@ end
 
 -- Owner.Match(lines, events, own): taken[eventIndex] = lineIndex, clean[lineIndex] = true.
 -- lines = { { now, kind, missed, seq }, ... }; events = { { kind = "hit" | "heal", now, school, isTarget, flagText, seq },
--- ... }; seq = the arrival number lines and events share; own = a set of schools, or nil for every school.
+-- ... }; seq = the arrival number lines and events share; a line may have side, sole and isBatched too (OwnerSides.Mark);
+-- own = a set of schools, or nil for every school.
 function Owner.Match(lines, events, own)
     local taken, clean = {}, {}
     PassOne(lines, events, own, taken, clean)
@@ -184,7 +216,8 @@ end
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
 
-local lines = {} -- the Combat Log's own-action lines, { now, kind, missed, seq }, in arrival order
+-- the Combat Log's own-action lines, { now, kind, missed, shade, seq }, in arrival order; PassOneSettled adds the rest
+local lines = {}
 local hits = {} -- grouped hits held until their stamp settles, in arrival order
 local heals = {} -- heals not yet decided: { kind = "heal", now, school, onYou, index }
 local decided = {} -- decided[at][index] = whether a line owned the index-th heal on you at `at`
@@ -228,15 +261,15 @@ end
 function Owner.Line(order, now, r, g, b)
     ns.Ledger.CountLine("arrived")
     if not Plain(order) or not Plain(now) or order ~= 0 then return end
-    local kind, missed
+    local kind, missed, shade
     if ns.LogFilter.IsLive() then
-        kind, missed = ns.LogFilter.Kind(r, g, b)
+        kind, missed, shade = ns.LogFilter.Kind(r, g, b)
         if not kind then return end
         ns.Ledger.CountLine("ours")
         -- until enough lines came with a hit Owner is off: the hits go their own way, and a line only proves (OwnerActive)
         if not Owner.IsActive() then return Owner.OnLine(not (HEAL_KINDS[kind] or missed) and now or nil) end
     end
-    lines[#lines + 1] = { now = now, kind = kind, missed = missed, seq = NextSeq() }
+    lines[#lines + 1] = { now = now, kind = kind, missed = missed, shade = shade, seq = NextSeq() }
     ns.PlayerHits.QueueFlush()
     Owner.OnLine()
 end
@@ -287,12 +320,25 @@ local function Kinds(line, all)
     return kinds
 end
 
--- Tells OwnerActive for each hit line of our own filter whether it found its hit.
-local function CountPairs(settledLines, taken)
+-- Whether an event is left on the line's stamp that may be its own: it saw its hit, but could not tell which one it is.
+local function IsTied(line, events, taken)
+    if line.side then return false end
+    for index, event in ipairs(events) do
+        if not taken[index] and IsSame(event.now, line.now) and CanPair(line, event) then return true end
+    end
+
+    return false
+end
+
+-- Tells OwnerActive for each hit line of our own filter whether it found its hit, saw none (alone) or was tied.
+local function CountPairs(settledLines, events, taken)
     local paired = {}
     for _, lineIndex in pairs(taken) do paired[lineIndex] = true end
     for lineIndex, line in ipairs(settledLines) do
-        if line.kind and not HEAL_KINDS[line.kind] and not line.missed then Owner.OnPair(paired[lineIndex] == true) end
+        if line.kind and not HEAL_KINDS[line.kind] and not line.missed then
+            local isTied = not paired[lineIndex] and IsTied(line, events, taken)
+            Owner.OnPair(paired[lineIndex] and "paired" or isTied and "tied" or "alone")
+        end
     end
 end
 
@@ -304,9 +350,11 @@ local function PassOneSettled(cut)
     local events = Select(hits, function(hit) return not hit.owned and hit.now < cut end)
     for _, heal in ipairs(settledHeals) do events[#events + 1] = heal end
     for _, line in ipairs(settledLines) do line.dodged = missAt ~= nil and IsSame(line.now, missAt) end
-    local taken = {}
+    local taken, isOurs = {}, ns.LogFilter.IsLive()
+    if isOurs then ns.OwnerSides.Mark(settledLines, events, CanPair) end
     PassOne(settledLines, events, Own(), taken, {})
-    CountPairs(settledLines, taken)
+    if isOurs then ns.OwnerSides.Learn(settledLines, events) end
+    CountPairs(settledLines, events, taken)
     local spent = {}
     for eventIndex, lineIndex in pairs(taken) do
         events[eventIndex].owned = true

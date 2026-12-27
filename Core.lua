@@ -218,6 +218,7 @@ end
 function Core.PLAYER_REGEN_DISABLED()
     if not db.enabled then return end
     EndWaiting() -- a pull in the frame the last fight ended in
+    ns.Owner.StartFight()
     if ns.SecretAmounts() then ns.Owner.KeepLinesOn() end
     ns.Owner.Active()
     local now = GetTime()
