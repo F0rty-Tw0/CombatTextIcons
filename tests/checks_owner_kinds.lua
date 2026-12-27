@@ -109,18 +109,19 @@ return function(T)
         Check("kinds: a line a frame late takes no hit: it could be a stranger's", #rig.routed == 0)
     end
 
-    -- Releases one stamp: `events` in arrival order, "L" a direct line, "M" a swing's, "h" a heal on a mate, else a hit
-    -- { unit, school, target }. Returns the units of the hits Owner released as yours, joined by " ".
+    -- Releases one stamp: `events` in arrival order, "L" a direct line, "M" a swing's, "D" a dodged swing's, "h" a heal on
+    -- a mate, else a hit { unit, school, target, flag }. Returns the units of the hits Owner released as yours, joined by " ".
     local function Release(events, own)
         local rig = Kinds()
         rig.ns.Locked.Schools = function() return own or {} end
         for _, event in ipairs(events) do
             if event == "L" then rig.Line(100, "direct", false)
             elseif event == "M" then rig.Line(100, "melee", false)
+            elseif event == "D" then rig.Line(100, "melee", true)
             elseif event == "h" then rig.ns.Owner.Heal("party1", 100)
             else
                 rig.S.target = event[3] and event[1] or nil
-                rig.Hit(100, event[1], SECRET, event[2])
+                rig.Hit(100, event[1], SECRET, event[2], event[4])
             end
         end
         rig.Settle(100.1)
@@ -138,8 +139,8 @@ return function(T)
         Check("owner ties: a heal between them counts as an arrival", Release({ A, "h", "L", B }) == "2")
         Check("owner ties: as many lines as hits own them all", Release({ A, "L", B, "L" }) == "1 2")
         Check("owner ties: two lines between three like hits take none", Release({ A, "L", B, "L", C }) == "")
-        Check("owner ties: an own school settles it when both are beside the line",
-            Release({ { "nameplate2", 1 }, "L", A }, { [32] = true }) == "1")
+        Check("owner ties: a school of yours doesn't settle it between two beside the line: yours may not be learned yet",
+            Release({ A, "L", { "nameplate2", 2 } }, { [32] = true }) == "")
         Check("owner ties: a swing's line takes the physical hit beside it, not the one on your target",
             Release({ { "nameplate1", 32, true }, "M", { "nameplate2", 1 } }) == "2")
         Check("owner ties: a hit on your target is a stranger's when yours is beside the line",
@@ -148,6 +149,12 @@ return function(T)
             Release({ A, { "nameplate2", 4 }, "L" }, { [32] = true }) == "2")
         Check("owner ties: a swing's line takes the swing first, which leaves one hit beside the spell's line",
             Release({ A, B, "L", { "nameplate3", 1 }, "M" }) == "2 3")
+        Check("owner ties: a swing's line takes no fire hit when a physical one is there",
+            Release({ "M", { "nameplate1", 4 }, { "nameplate2", 1 } }) == "")
+        local absorbed = { "nameplate1", 1, nil, "ABSORB" }
+        Check("owner ties: a dodged swing's line doesn't make a stranger's absorbed hit yours",
+            Release({ absorbed, "L", B, "D" }) == "" and Release({ absorbed, "h", "D" }) == "")
+        Check("owner ties: an absorbed hit of yours is, with its line beside it", Release({ B, "L", absorbed, "D" }) == "2 1")
         Check("owner ties: of more hits than lines, none beside the line is yours", Release({ A, B, "h", "L" }) == "")
     end
 

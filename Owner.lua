@@ -18,9 +18,8 @@ local LATE = 0.05 -- a line and a hit this far apart still pair when nothing sha
 local SLACK = 1e-9 -- float stamps like 10.05 - 10.0 must still count as 0.05
 
 local HEAL_SCORE, OWN_SCORE, TARGET_SCORE, BOTH_SCORE = 3, 4, 2, 1
--- For a line of our own filter, each more than those after it together: a hit or heal right beside the line, a physical
--- hit on a swing's line, a hit of a school of yours
-local BESIDE_RANK, SWING_RANK, SCHOOL_RANK = 4, 2, 1
+-- For a line of our own filter: a hit or heal right beside the line, then a physical hit on a swing's line
+local BESIDE_RANK, SWING_RANK = 2, 1
 local PHYSICAL = 1
 
 -- A heal scores 3. A hit scores 4 for an own school (every school when own is nil), 2 for the target, and 1 more for
@@ -64,13 +63,12 @@ local function IsBeside(line, event)
     return math.abs(event.seq - line.seq) == 1
 end
 
--- How well the event fits the line. For a line of our own filter the target counts for nothing: a stranger hits it too,
--- while your DoT ticks on another mob.
+-- How well the event fits the line. For a line of our own filter neither the target nor a school of yours counts: a
+-- stranger hits your target too, and the schools are only those learned so far, so the stranger's may be the known one.
 local function Rank(line, event, own)
     if line.kind == nil then return Score(event, own) end
     local rank = IsBeside(line, event) and BESIDE_RANK or 0
     if line.kind == "melee" and event.school == PHYSICAL then rank = rank + SWING_RANK end
-    if own and own[event.school] then rank = rank + SCHOOL_RANK end
 
     return rank
 end
@@ -93,19 +91,23 @@ end
 
 -- The index of the event a line takes from `ties`, or nil. `count`: how many events it could take; `left`: how many lines
 -- on the stamp, this one included, still wait for one. With more events than lines some are a stranger's: a line of our
--- own filter then takes only the one best event right beside it.
+-- own filter then takes only the one best event right beside it, and a swing's line only a physical one. A miss's line
+-- always asks for that: your dodged swing has a line but no hit.
 local function Settle(line, ties, count, left)
     local best = ties[1]
-    if not best or line.kind == nil or count <= left then return best and best.index end
+    if not best or line.kind == nil then return best and best.index end
+    if count <= left and not line.missed then return best.index end
+    if #ties > 1 or not IsBeside(line, best.event) then return nil end
+    if line.kind == "melee" and best.event.school ~= PHYSICAL then return nil end
 
-    return #ties == 1 and IsBeside(line, best.event) and best.index or nil
+    return best.index
 end
 
--- How many unpaired lines share the `at`th line's stamp and may take `event`.
+-- How many unpaired lines of a hit, no miss's, share the `at`th line's stamp and may take `event`.
 local function CountLeft(lines, at, event, paired)
     local count = 0
     for index, line in ipairs(lines) do
-        local isOpen = not paired[index] and IsSame(line.now, lines[at].now)
+        local isOpen = not (paired[index] or line.missed) and IsSame(line.now, lines[at].now)
         if isOpen and CanPair(line, event) then count = count + 1 end
     end
 
