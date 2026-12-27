@@ -475,6 +475,23 @@ return function(T)
             Settle(ns, S, 20.2)
             Check("kinds: a pull in that frame starts a fight the old end doesn't close: " .. name,
                 pulled ~= nil and ns.Ledger.Current() == pulled)
+
+            -- your hit waits behind a stranger's when the lines lose their proof: Blizzard's numbers were off as it landed
+            drawn = Fresh()
+            for index = 1, 3 do Line(ns, S, 20 + index) Settle(ns, S, 20.4 + index) end
+            Hit(ns, S, 30, "nameplate2")
+            S.now = 30.01
+            ns.Owner.Flush(30.01)
+            Hit(ns, S, 30.02) Line(ns, S, 30.02)
+            S.now = 30.03
+            ns.Owner.Flush(30.03)
+            local held = #drawn == 0 and ns.Owner.IsActive()
+            for _ = 1, 4 do Line(ns, S, 30.03) end
+            S.now = 30.04
+            ns.Owner.Flush(30.04)
+            ns.Core.FlushMates(30.04)
+            Check("kinds: your hit that waited as the proof ended is still drawn: " .. name,
+                held and ns.Owner.IsActive() == false and #drawn == 1)
             UnitClass = nil
 
             Fresh()

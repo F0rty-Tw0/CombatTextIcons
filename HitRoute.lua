@@ -46,9 +46,11 @@ end
 -- Every popup over an enemy plate goes through here. On Forever while grouped it draws nothing: Blizzard's numbers are
 -- back there (BlizzardText.Sync) and the addon names only DoT ticks (2026-11-10 dungeon log: 50 of 2861 hits), so a
 -- drawn tick showed twice. The routes still run: learning and the ledger are untouched. While Owner is active
--- (ns.Owner.IsActive) the hits it released are yours and draw, grouped or not.
+-- (ns.Owner.IsActive) the hits it released are yours and draw, grouped or not; so do the last ones it lets go of as it
+-- goes off (IsReleasing), since Blizzard's numbers were off when they landed.
 local function DrawPlate(...)
-    if ns.SecretAmounts() and InGroup() and not ns.Owner.IsActive() then return end
+    local isOwners = ns.Owner.IsActive() or ns.Owner.IsReleasing()
+    if ns.SecretAmounts() and InGroup() and not isOwners then return end
     return Display.Plate(...)
 end
 

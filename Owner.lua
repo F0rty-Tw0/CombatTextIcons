@@ -446,6 +446,11 @@ function Owner.IsOpen(now)
     return #Select(lines, IsHere) + #Select(hits, IsHere) + #Select(heals, IsHere) > 0
 end
 
+-- Whether a flush is releasing hits: those are yours even when it runs because Owner just went off (OwnerActive.lua).
+function Owner.IsReleasing()
+    return flushing
+end
+
 -- Whether a hit held on a stamp up to `at` still waits.
 function Owner.Pending(at)
     return #Select(hits, function(hit) return hit.now <= at end) > 0
