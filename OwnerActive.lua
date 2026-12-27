@@ -122,6 +122,8 @@ end
 -- Recomputes and caches the answer. A flip to false releases everything held, then Blizzard's text is synced; the cache
 -- is stored first so a route that asks again inside the release gets the new answer. Asked at each hit: the Combat Log tab
 -- switches the lines off as it hides, and the hits since then have none, so they are nobody's until a line comes again.
+-- While the stamp of this very frame is open it stays on: settled early, a line would take a stranger's hit. The flush at
+-- the frame's end asks again.
 function Owner.Active()
     if active and not AreLinesOn() then
         Owner.KeepLinesOn()
@@ -129,6 +131,7 @@ function Owner.Active()
     end
     local value = Compute()
     if value == active then return active end
+    if not value and Owner.IsOpen(GetTime()) then return active end
     active = value
     if not value then Owner.Flush(nil) end
     ns.Core.SyncBlizzard()

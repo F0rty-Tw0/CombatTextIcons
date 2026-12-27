@@ -562,6 +562,18 @@ return function(T)
                 end
             end
 
+            -- Owner goes off between a line and its hit: the frame settles whole first
+            for event, Stop in pairs({ ["a new zone"] = function() ns.Core.PLAYER_ENTERING_WORLD() end,
+                ["the lines switched off"] = function() log.on = false end }) do
+                drawn = Fresh()
+                Hit(ns, S, 20, "nameplate2") Line(ns, S, 20)
+                Stop()
+                Hit(ns, S, 20)
+                Settle(ns, S, 20.2)
+                Check(string.format("kinds: %s inside a frame gives you no stranger's hit: %s", event, name),
+                    #drawn == 0 and ns.Owner.IsActive() == false and (S.cvars[DAMAGE] == "1") == grouped)
+            end
+
             drawn = Fresh()
             ns.Core.PLAYER_REGEN_DISABLED()
             Hit(ns, S, 20)
