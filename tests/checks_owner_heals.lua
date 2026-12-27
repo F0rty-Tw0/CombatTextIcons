@@ -81,15 +81,15 @@ return function(T)
     Check("owner heals: the queued flush calls Owner.Flush(GetTime()) first and re-queues while Owner waits",
         last and last.now == 10.04 and last.force == nil and #timers == queued + 1 and #rig.claims == 1)
 
-    -- an owned heal on a lone helpful cast: direct fit, icon grouped; unowned: nothing
+    -- an owned heal on a lone helpful cast: a direct fit, claimed as solo; unowned: not. Neither draws: with secret
+    -- amounts a group's heals are Blizzard's to show (PlayerHits' DrawHeal), so none shows twice.
     rig = OwnerRig()
     rig.owned["10:1"] = true
     rig.Heal(10, Secret(9))
     rig.ns.PlayerHits.NoteHelpful(17, 10)
     rig.ns.PlayerHits.FlushHeals(11)
-    Check("owner heals: an owned heal on your helpful cast draws its icon grouped, Claim solo",
-        #rig.draws == 1 and rig.draws[1].texture == Texture(17) and rig.claims[1].solo == true
-        and rig.log[#rig.log] == "  -> heal 17")
+    Check("owner heals: an owned heal on your helpful cast is named, Claim solo, and left to Blizzard to draw",
+        #rig.draws == 0 and rig.claims[1].solo == true and rig.ledger == 1 and rig.log[#rig.log] == "  -> heal 17")
     rig = OwnerRig()
     rig.Heal(10, Secret(9))
     rig.ns.PlayerHits.NoteHelpful(17, 10)
@@ -104,21 +104,20 @@ return function(T)
     rig.Heal(10, Secret(8))
     rig.ns.PlayerHits.NoteHelpful(17, 10)
     rig.ns.PlayerHits.FlushHeals(11)
-    Check("owner heals: owned and unowned heals claim apart; the owned second heal gets the cast's icon",
+    Check("owner heals: owned and unowned heals claim apart; the owned second heal gets the cast's name",
         #rig.claims == 2 and rig.claims[1].solo == true and rig.claims[1].n == 1
         and rig.claims[2].solo == false and rig.claims[2].n == 1
-        and #rig.draws == 1 and rig.draws[1].texture == Texture(17) and Has(rig.log, "  -> HIDDEN")
+        and #rig.draws == 0 and Has(rig.log, "  -> HIDDEN")
         and rig.log[#rig.log] == "  -> heal 17")
 
-    -- nothing names an owned heal: '?'; an unowned one draws nothing
+    -- nothing names an owned heal: the ledger counts it as unknown; an unowned one is not counted
     rig = OwnerRig()
     rig.owned["10:2"] = true
     rig.Heal(10, Secret(9))
     rig.Heal(10, Secret(8))
     rig.ns.PlayerHits.FlushHeals(11)
-    Check("owner heals: an unnamed owned heal draws '?', the unowned one beside it nothing",
-        #rig.draws == 1 and rig.draws[1].texture == rig.ns.Meter.UNKNOWN_ICON
-        and rig.log[#rig.log] == "  -> unknown-solo")
+    Check("owner heals: an unnamed owned heal counts as unknown, the unowned one beside it not, none draws",
+        #rig.draws == 0 and rig.ledger == 1 and rig.log[#rig.log] == "  -> unknown-solo")
 
     -- channel heal: the tick is still held at arrival, so no arrival-time ask; asked at flush
     rig = OwnerRig()
@@ -128,8 +127,8 @@ return function(T)
         #rig.channelCalls == 0 and #rig.draws == 0)
     rig.channelAt = 10 -- the tick was routed at the release
     rig.ns.PlayerHits.FlushHeals(11)
-    Check("owner heals: an owned channel heal draws the tick's icon at flush, no Claim, Ledger counts it",
-        #rig.draws == 1 and rig.draws[1].texture == Texture(CHANNEL) and #rig.claims == 0
+    Check("owner heals: an owned channel heal is the channel's at flush, no Claim, Ledger counts it, none draws",
+        #rig.draws == 0 and #rig.claims == 0
         and rig.ledger == 1 and rig.log[#rig.log] == "  -> channel")
     rig = OwnerRig()
     rig.Heal(10, Secret(5))
@@ -142,7 +141,8 @@ return function(T)
     rig = OwnerRig({ active = false, group = false })
     rig.channelAt = 10
     rig.Heal(10, Secret(5))
-    Check("owner heals: guard, Owner off: the channel heal draws at arrival", #rig.draws == 1 and #rig.channelCalls == 1)
+    Check("owner heals: guard, Owner off: the channel heal draws at arrival",
+        #rig.draws == 1 and rig.draws[1].texture == Texture(CHANNEL) and #rig.channelCalls == 1)
 
     -- End to end with the real Owner: the Owner-on twin of checks_forever.lua "drain: grouped -> no plate draw for
     -- the hit". A shadow hit and its heal share stamp 100, two live lines own both, the wand cast forces the release.
@@ -170,7 +170,20 @@ return function(T)
     Owner.Line(0, 100)
     State.now = 100.2
     Core.UNIT_SPELLCAST_SUCCEEDED("player", "c", WAND)
-    Check("owner heals: grouped drain with the real Owner draws the claimed row on the plate and the heal",
-        plateTexture == Texture(DRAIN) and healDrawn == true)
+    Check("owner heals: grouped drain with the real Owner draws the claimed row on the plate, the heal is Blizzard's",
+        plateTexture == Texture(DRAIN) and healDrawn == nil)
+
+    -- who draws what in a group with Owner on: the addon the damage, Blizzard the healing
+    local DAMAGE_CVAR, HEAL_CVAR = "floatingCombatTextCombatDamage_v2", "floatingCombatTextCombatHealing_v2"
+    State.cvars = { [DAMAGE_CVAR] = "1", [HEAL_CVAR] = "1" }
+    CombatTextIconsDB.savedCVars = nil
+    real.BlizzardText.ResetSync()
+    Core.SyncBlizzard()
+    Check("owner heals: grouped with Owner on, Blizzard's damage is off and its healing on",
+        Owner.IsActive() and State.cvars[DAMAGE_CVAR] == "0" and State.cvars[HEAL_CVAR] == "1")
+    State.group = false
+    Core.GROUP_ROSTER_UPDATE()
+    Check("owner heals: solo, Blizzard's healing goes off too",
+        State.cvars[DAMAGE_CVAR] == "0" and State.cvars[HEAL_CVAR] == "0")
     T.CombatLogClear()
 end

@@ -31,30 +31,29 @@ local function Owned(at, index)
     return ns.Owner.IsActive() and ns.Owner.HealOwned(at, index)
 end
 
--- A named heal on you (a claim or a channel's). On Forever while grouped it draws only when Owner owns it: Blizzard's
--- heal numbers are back there (BlizzardText.Sync), so a self-heal would show twice, like the plate hits (HitRoute's
--- DrawPlate); a heal Owner owns is yours, so the addon draws it.
-local function DrawHeal(texture, amount, flagText, owned)
-    if ns.IsForever and InGroup() and not owned then return end
+-- Every heal on you goes through here. With secret amounts while grouped it draws nothing: Blizzard's heal numbers are on
+-- there for the heals on your party (BlizzardText.Sync), so a self-heal would show twice.
+local function DrawHeal(texture, amount, flagText)
+    if ns.SecretAmounts() and InGroup() then return end
     Display.Player("heal", texture, amount, flagText)
 end
 
 -- A heal on you no channel named is drawn: with the icon of the spell that claimed it (on Forever
 -- LockedHeals.Claim: a direct, HoT or proc fit; else Heals.Claim: its frame's
 -- helpful cast, a learned size or share, or the tick of a running train), else as any unexplained heal on you: the
--- question mark while the area is clear, else hidden. Both the icon and the question mark draw grouped only for a heal
--- Owner owns (`owned`), which counts as solo; a grouped heal nobody owns stays hidden.
+-- question mark while the area is clear, else hidden. A grouped heal Owner owns (`owned`) counts as solo here, for the
+-- ledger; DrawHeal decides whether a grouped heal shows.
 local function DrawOwnHeal(heal, castID, owned)
     local solo = not InGroup() or owned
     local route = "HIDDEN"
     if castID then
         route = "heal " .. castID
         Ledger.Add("heal", castID, heal.amount)
-        DrawHeal(SpellTexture(castID), heal.amount, heal.flagText, owned)
+        DrawHeal(SpellTexture(castID), heal.amount, heal.flagText)
     elseif solo and MayQuestion(heal.amount) then
         route = "unknown-solo"
         Ledger.Add("heal", UnknownKey(heal.school), heal.amount)
-        Display.Player("heal", UnknownTexture(), heal.amount, heal.flagText)
+        DrawHeal(UnknownTexture(), heal.amount, heal.flagText)
     elseif solo then
         route = HiddenRoute()
     end
@@ -90,7 +89,7 @@ end
 local function DrawChannelHeal(heal, spellID, owned)
     if owned then
         Ledger.Add("heal", spellID, heal.amount)
-        DrawHeal(SpellTexture(spellID), heal.amount, heal.flagText, true)
+        DrawHeal(SpellTexture(spellID), heal.amount, heal.flagText)
     end
     if ns.Debug then ns.Debug(owned and "  -> channel" or "  -> HIDDEN") end
 end

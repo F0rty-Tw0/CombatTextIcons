@@ -1,5 +1,6 @@
 -- Combat Text Icons: Blizzard's own combat text. The addon turns Blizzard's outgoing numbers off while it draws them
--- and gives them back on /cti off, at logout, and on Forever while grouped without Owner (SyncBlizzard).
+-- and gives them back on /cti off, at logout, and with secret amounts while grouped: all of them without Owner, the
+-- healing with it (SyncBlizzard).
 -- Core.SuppressBlizzard, Core.RestoreBlizzard and Core.SyncBlizzard are these.
 
 local _, ns = ...
@@ -17,6 +18,8 @@ local CVARS = {
     "floatingCombatTextPetSpellDamage_v2",
     "floatingCombatTextCombatHealing_v2",
 }
+
+local HEALING = "floatingCombatTextCombatHealing_v2"
 
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
@@ -41,8 +44,9 @@ local SetCombatTextShown = BlizzardText.SetCombatTextShown
 -- stick, or Blizzard text off before) remembers its default instead, so a
 -- later restore brings Blizzard text back. A remembered value is never
 -- replaced, so a login after a crash keeps the value from before it.
+-- `keepHealing`: the healing numbers get their remembered value back instead.
 -- Returns false when a write failed (SetCVar errored or returned nothing).
-function BlizzardText.Suppress()
+function BlizzardText.Suppress(keepHealing)
     db.savedCVars = db.savedCVars or {}
     local failed = false
     for _, name in ipairs(CVARS) do
@@ -51,7 +55,8 @@ function BlizzardText.Suppress()
             if Plain(value) and value == "0" then value = C_CVar.GetCVarDefault(name) end
             if Plain(value) and value ~= "0" then db.savedCVars[name] = value end
         end
-        local ok, success = pcall(C_CVar.SetCVar, name, "0")
+        local kept = keepHealing and name == HEALING and db.savedCVars[name]
+        local ok, success = pcall(C_CVar.SetCVar, name, kept or "0")
         if not (ok and success) then failed = true end
     end
     SetCombatTextShown(false)
@@ -87,7 +92,7 @@ function BlizzardText.Restore(forget)
     SetCombatTextShown(true)
 end
 
--- The mode Sync last applied ("blizzard", "addon", or nil for none yet) and whether that apply had a failed
+-- The mode Sync last applied ("blizzard", "addon", "damage", or nil for none yet) and whether that apply had a failed
 -- write. Live only: login and /cti on|off reset them.
 local applied, pending
 
@@ -95,13 +100,16 @@ function BlizzardText.ResetSync()
     applied, pending = nil, false
 end
 
--- On Forever every amount is secret, so the addon names nothing in a group unless Owner is active (it pairs the hits
+-- With secret amounts (ns.SecretAmounts) the addon names nothing in a group unless Owner is active (it pairs the hits
 -- with the Combat Log's lines): while grouped without it Blizzard's numbers come back (the remembered values; its
--- scrolling self-text stays hidden, the addon draws damage you take). It switches only when the mode changes, so an
--- option the player sets while grouped stays, and retries a failed write (spec 2026-11-07-forever-group-blizzard-text).
+-- scrolling self-text stays hidden, the addon draws damage you take). With it the addon draws the damage and Blizzard
+-- the healing: the addon has nowhere to draw a heal of yours on a party member (PlayerHits' DrawHeal). It switches only
+-- when the mode changes, so an option the player sets while grouped stays, and retries a failed write (spec
+-- 2026-11-07-forever-group-blizzard-text).
 function BlizzardText.Sync()
     if not db.enabled then return end
-    local wanted = ns.IsForever and InGroup() and not ns.Owner.IsActive() and "blizzard" or "addon"
+    local wanted = "addon"
+    if ns.SecretAmounts() and InGroup() then wanted = ns.Owner.IsActive() and "damage" or "blizzard" end
     if wanted == applied and not pending then return end
 
     local ok
@@ -109,7 +117,7 @@ function BlizzardText.Sync()
         ok = WriteSaved(false)
         SetCombatTextShown(false)
     else
-        ok = BlizzardText.Suppress()
+        ok = BlizzardText.Suppress(wanted == "damage")
     end
     applied, pending = wanted, not ok
 end
