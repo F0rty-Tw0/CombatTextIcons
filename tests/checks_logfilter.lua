@@ -68,7 +68,7 @@ return function(T)
         local want = { SPELL_DAMAGE = "direct", SPELL_PERIODIC_DAMAGE = "tick", SWING_DAMAGE = "melee",
             RANGE_DAMAGE = "ranged", DAMAGE_SHIELD = "shield", SPELL_HEAL = "heal", SPELL_PERIODIC_HEAL = "hot",
             SPELL_MISSED_ABSORB = "direct", SPELL_PERIODIC_MISSED_ABSORB = "tick", SWING_MISSED = "melee",
-            RANGE_MISSED = "ranged" }
+            RANGE_MISSED = "ranged", SPELL_LEECH = "direct", SPELL_PERIODIC_LEECH = "tick" }
         local wrong = {}
         for event, kind in pairs(want) do
             local color = ours.colors.eventColoring[event]
@@ -76,6 +76,14 @@ return function(T)
             if got ~= kind or missed ~= (event:find("MISSED") ~= nil) then wrong[#wrong + 1] = event end
         end
         Check("logfilter: each event's colour reads back as its kind (" .. table.concat(wrong, ",") .. ")", #wrong == 0)
+        local function Shade(event)
+            local color = ours.colors.eventColoring[event]
+
+            return select(3, LogFilter.Kind(color.r, color.g, color.b))
+        end
+        Check("logfilter: a drain has a shade of its own, every other hit its kind's",
+            Shade("SPELL_LEECH") == "leech" and Shade("SPELL_PERIODIC_LEECH") == "leechtick"
+            and Shade("SPELL_DAMAGE") == "direct" and Shade("SPELL_PERIODIC_DAMAGE") == "tick")
         Check("logfilter: white, Blizzard's grey and a secret shade have no kind",
             LogFilter.Kind(1, 1, 1) == nil and LogFilter.Kind(0.7, 0.7, 0.7) == nil
             and LogFilter.Kind(T.Secret(1), 0.9, 0.4) == nil and LogFilter.Kind(nil, nil, nil) == nil)
@@ -107,6 +115,24 @@ return function(T)
         Save(LogFilter, db)
         Check("logfilter: Save picks ours again and keeps the newer pick",
             saved.currentFilter == 3 and db.logFilter.name == "My actions")
+    end
+
+    do
+        -- a filter saved before the drains had their own colours
+        local LogFilter, saved, db = Rig(2)
+        Save(LogFilter, db)
+        local coloring = saved.filters[3].colors.eventColoring
+        local new = coloring.SPELL_LEECH
+        coloring.SPELL_LEECH, coloring.SPELL_PERIODIC_LEECH = Copy(coloring.SPELL_DAMAGE), Copy(coloring.SPELL_PERIODIC_DAMAGE)
+        LogFilter.Recheck()
+        Check("logfilter: the version before's filter stays live, without a /reload", LogFilter.IsLive() == true)
+        Save(LogFilter, db)
+        local color = saved.filters[3].colors.eventColoring.SPELL_LEECH
+        Check("logfilter: and Save gives it the new colours", LogFilter.IsLive() == true and #saved.filters == 3
+            and color.r == new.r and color.g == new.g and color.b == new.b)
+        saved.filters[3].colors.eventColoring.SPELL_LEECH = Copy(coloring.SPELL_PERIODIC_DAMAGE)
+        LogFilter.Recheck()
+        Check("logfilter: any other colour for a drain is a change by the player", LogFilter.IsLive() == false)
     end
 
     do
