@@ -438,6 +438,45 @@ return function(T)
             end
             Check("kinds: one line in four without a hit keeps it: " .. name, ns.Owner.IsActive() == true)
 
+            UnitClass = function() return "Name", "PRIEST" end
+            -- the fight ends, or the group changes, between two events of one frame: the frame still settles whole
+            for _, event in ipairs({ "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE" }) do
+                for order, steps in pairs({ ["line first"] = "sLeo", ["hit first"] = "oeLs" }) do
+                    drawn = Fresh()
+                    ns.Core.PLAYER_REGEN_DISABLED()
+                    for step in steps:gmatch(".") do
+                        if step == "L" then Line(ns, S, 20)
+                        elseif step == "e" then ns.Core[event]()
+                        else Hit(ns, S, 20, step == "o" and "nameplate1" or "nameplate2") end
+                    end
+                    Settle(ns, S, 20.2)
+                    Check(string.format("kinds: %s inside a frame gives you no stranger's hit, %s: %s", event, order, name),
+                        #drawn == 0 and ns.Owner.IsActive() == true)
+                end
+            end
+
+            drawn = Fresh()
+            ns.Core.PLAYER_REGEN_DISABLED()
+            Hit(ns, S, 20)
+            ns.Core.PLAYER_REGEN_ENABLED()
+            local isOpen = ns.Ledger.Current() ~= nil
+            Line(ns, S, 20)
+            local lines = ns.Ledger.Current().lines
+            Settle(ns, S, 20.2)
+            Check("kinds: a killing blow's fight ends with its frame, and the blow is in its record: " .. name,
+                isOpen and ns.Ledger.Current() == nil and lines.paired == 1 and #drawn == 1)
+
+            drawn = Fresh()
+            ns.Core.PLAYER_REGEN_DISABLED()
+            Hit(ns, S, 20)
+            ns.Core.PLAYER_REGEN_ENABLED()
+            ns.Core.PLAYER_REGEN_DISABLED()
+            local pulled = ns.Ledger.Current()
+            Settle(ns, S, 20.2)
+            Check("kinds: a pull in that frame starts a fight the old end doesn't close: " .. name,
+                pulled ~= nil and ns.Ledger.Current() == pulled)
+            UnitClass = nil
+
             Fresh()
             for _ = 1, 9 do Line(ns, S, 20) end
             Settle(ns, S, 20.4)

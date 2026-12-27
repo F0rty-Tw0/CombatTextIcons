@@ -437,6 +437,15 @@ function Owner.Flush(now, force)
     if not ok then error(err, 0) end
 end
 
+-- Whether a line of our own filter, a hit or a heal waits on the stamp `now`: the rest of that stamp may still come in
+-- this frame, and settled before it a line would take a stranger's hit.
+function Owner.IsOpen(now)
+    if not ns.LogFilter.IsLive() then return false end
+    local function IsHere(item) return item.now == now end
+
+    return #Select(lines, IsHere) + #Select(hits, IsHere) + #Select(heals, IsHere) > 0
+end
+
 -- Whether a hit held on a stamp up to `at` still waits.
 function Owner.Pending(at)
     return #Select(hits, function(hit) return hit.now <= at end) > 0

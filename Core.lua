@@ -181,8 +181,7 @@ function Core.PLAYER_LOGOUT()
 end
 
 -- The fight ends: casts, ledger and the teacher's read close out.
-function Core.PLAYER_REGEN_ENABLED()
-    if not db.enabled then return end
+local function EndFight()
     ns.Owner.Flush(nil)
     ns.Owner.Active()
     Core.SyncBlizzard() -- retries a write the fight may have refused
@@ -197,10 +196,28 @@ function Core.PLAYER_REGEN_ENABLED()
     ns.LockedHeals.EndFight()
 end
 
+local isEnding = false -- the fight's end waits for its frame's end
+
+local function EndWaiting()
+    if not isEnding then return end
+    isEnding = false
+    if db.enabled then EndFight() end
+end
+
+-- While Owner holds hits of this very frame the whole end waits for the frame's end: the rest of their stamp may still
+-- come (Owner.IsOpen), and a killing blow released after Locked.EndFight would lose its name.
+function Core.PLAYER_REGEN_ENABLED()
+    if not db.enabled then return end
+    if not ns.Owner.IsOpen(GetTime()) then return EndFight() end
+    isEnding = true
+    C_Timer.After(0, EndWaiting)
+end
+
 -- The combat-start hook: the ledger opens a fight and the teacher starts tallying what
 -- is drawn (same `now`, so the verdicts find the fight); Progress snapshots the learn state.
 function Core.PLAYER_REGEN_DISABLED()
     if not db.enabled then return end
+    EndWaiting() -- a pull in the frame the last fight ended in
     if ns.SecretAmounts() then ns.Owner.KeepLinesOn() end
     ns.Owner.Active()
     local now = GetTime()
@@ -299,7 +316,8 @@ function Core.UNIT_SPELLCAST_CHANNEL_STOP(unit, castGUID)
 end
 
 function Core.GROUP_ROSTER_UPDATE()
-    ns.Owner.Flush(nil)
+    local now = GetTime()
+    if ns.Owner.IsOpen(now) then ns.Owner.Flush(now, true) else ns.Owner.Flush(nil) end -- an open stamp keeps to its frame's end
     if ns.SecretAmounts() and db.enabled then ns.Owner.KeepLinesOn() end
     ns.Owner.Active()
     Tracker.OnRosterChanged()
