@@ -4,6 +4,9 @@
 -- Run 2, replayed offline by a matcher script kept in the session handoff data (not in this repo): 36 lines paired
 -- cleanly on one stamp, 1 needed the ranking and 1 needed the 0.05 s window. Both passes pair only settled stamps
 -- (older than the flush's `now`), so a stamp's own hit or line arriving later in the frame keeps its claim.
+-- The lines of our own filter (LogFilter.lua, a line with a kind) pair more strictly, so no stranger's hit passes for
+-- yours: on their own stamp only, and never on a guess (Settle). On all 44 stamps with a line and a hit in the group run
+-- of 2026-11-12, each line arrived right before or right after its own hit or heal.
 
 local _, ns = ...
 
@@ -15,6 +18,8 @@ local LATE = 0.05 -- a line and a hit this far apart still pair when nothing sha
 local SLACK = 1e-9 -- float stamps like 10.05 - 10.0 must still count as 0.05
 
 local HEAL_SCORE, OWN_SCORE, TARGET_SCORE, BOTH_SCORE = 3, 4, 2, 1
+local SWING_SCORE = 8 -- a physical hit on a swing's line: more than all the others together
+local PHYSICAL = 1
 
 -- A heal scores 3. A hit scores 4 for an own school (every school when own is nil), 2 for the target, and 1 more for
 -- both.
@@ -41,24 +46,64 @@ local function CountSame(items, now)
     return count
 end
 
--- The untaken event on the line's stamp with the best score, the earliest arrival on a tie.
+local HEAL_KINDS = { heal = true, hot = true }
+local MITIGATED = { ABSORB = true, BLOCK = true, RESIST = true }
+
+-- Whether the line can be the event's, by the line's kind (LogFilter.Kind; nil under another filter: any event). A
+-- heal's line goes with a heal, any other with a hit, and a miss with a hit that was absorbed, blocked or resisted.
+local function CanPair(line, event)
+    if line.kind == nil then return true end
+    if HEAL_KINDS[line.kind] then return event.kind == "heal" end
+
+    return event.kind == "hit" and (not line.missed or MITIGATED[event.flagText] == true)
+end
+
+-- The untaken events on the line's stamp that share the best score, as { index, event }, in arrival order.
 local function BestSame(line, events, own, taken)
-    local best, bestScore
+    local ties, bestScore = {}, -1
     for index, event in ipairs(events) do
-        local score = Score(event, own)
-        local isCandidate = not taken[index] and IsSame(event.now, line.now)
-        local beatsBest = bestScore == nil or score > bestScore
-        if isCandidate and beatsBest then best, bestScore = index, score end
+        if not taken[index] and IsSame(event.now, line.now) and CanPair(line, event) then
+            local score = Score(event, own)
+            if line.kind == "melee" and event.school == PHYSICAL then score = score + SWING_SCORE end
+            if score > bestScore then ties, bestScore = {}, score end
+            if score == bestScore then ties[#ties + 1] = { index = index, event = event } end
+        end
     end
 
-    return best
+    return ties
+end
+
+-- The index of the event a line takes from `ties`, or nil. `left`: how many lines on the stamp, this one included, may
+-- still take one of them. With more events than lines some are a stranger's: a line of our own filter then takes the one
+-- that arrived right beside it, and with none or two beside it nothing, unless most of the events are yours anyway.
+local function Settle(line, ties, left)
+    local first = ties[1] and ties[1].index
+    if line.kind == nil or #ties <= left then return first end
+    local beside = {}
+    for _, tie in ipairs(ties) do
+        if math.abs(tie.event.seq - line.seq) == 1 then beside[#beside + 1] = tie.index end
+    end
+    if #beside == 1 then return beside[1] end
+
+    return left * 2 > #ties and (beside[1] or first) or nil
+end
+
+-- How many lines from the `from`th on share its stamp and may take `event`.
+local function CountLeft(lines, from, event)
+    local count = 0
+    for index = from, #lines do
+        if IsSame(lines[index].now, lines[from].now) and CanPair(lines[index], event) then count = count + 1 end
+    end
+
+    return count
 end
 
 -- Each line takes the best event on its own stamp. A line is clean when it took one and no other event shares the stamp
 -- beyond the lines that do.
 local function PassOne(lines, events, own, taken, clean)
     for lineIndex, line in ipairs(lines) do
-        local eventIndex = BestSame(line, events, own, taken)
+        local ties = BestSame(line, events, own, taken)
+        local eventIndex = ties[1] and Settle(line, ties, CountLeft(lines, lineIndex, ties[1].event))
         if eventIndex then taken[eventIndex] = lineIndex end
         local fitsStamp = CountSame(events, line.now) <= CountSame(lines, line.now)
         if eventIndex and fitsStamp then clean[lineIndex] = true end
@@ -87,19 +132,21 @@ local function BestLate(line, events, own, taken)
     return best and best.index
 end
 
--- A line that took nothing takes the best untaken hit within 0.05 s of its stamp. Heals never pair here.
+-- A line that took nothing takes the best untaken hit within 0.05 s of its stamp. Heals never pair here, nor does a line
+-- of our own filter: its hit may have no event (a mob with no nameplate), and a stranger's would pass for it.
 local function PassTwo(lines, events, own, taken)
     local paired = {}
     for _, lineIndex in pairs(taken) do paired[lineIndex] = true end
     for lineIndex, line in ipairs(lines) do
-        local eventIndex = not paired[lineIndex] and BestLate(line, events, own, taken)
+        local isOpen = not paired[lineIndex] and line.kind == nil
+        local eventIndex = isOpen and BestLate(line, events, own, taken)
         if eventIndex then taken[eventIndex] = lineIndex end
     end
 end
 
 -- Owner.Match(lines, events, own): taken[eventIndex] = lineIndex, clean[lineIndex] = true.
--- lines = { { now }, ... }; events = { { kind = "hit" | "heal", now, school, isTarget }, ... }; own = a set of schools,
--- or nil for every school.
+-- lines = { { now, kind, missed, seq }, ... }; events = { { kind = "hit" | "heal", now, school, isTarget, flagText, seq },
+-- ... }; seq = the arrival number lines and events share; own = a set of schools, or nil for every school.
 function Owner.Match(lines, events, own)
     local taken, clean = {}, {}
     PassOne(lines, events, own, taken, clean)
@@ -111,12 +158,19 @@ end
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
 
-local lines = {} -- the Combat Log's own-action lines, { now }, in arrival order
+local lines = {} -- the Combat Log's own-action lines, { now, kind, missed, seq }, in arrival order
 local hits = {} -- grouped hits held until their stamp settles, in arrival order
 local heals = {} -- heals not yet decided: { kind = "heal", now, school, onYou, index }
 local decided = {} -- decided[at][index] = whether a line owned the index-th heal on you at `at`
 local stops = {} -- channel stops held behind a hit on their stamp: { now, castGUID }, oldest first
 local flushing = false
+local arrivals = 0 -- lines, hits and heals so far: the last one's `seq`
+
+local function NextSeq()
+    arrivals = arrivals + 1
+
+    return arrivals
+end
 
 -- The own schools for the matcher: every school counts as own when none is locked yet.
 local function Own()
@@ -141,11 +195,21 @@ local function IsTarget(unit)
     return ok and Plain(isTarget) and isTarget == true
 end
 
--- A Combat Log line of yours. Only order 0 (this frame's) counts; a backlog line pairs nothing. The flush is queued so
--- a line that comes before any hit still gets its frame-end release.
-function Owner.Line(order, now)
+-- A Combat Log line of yours. Only order 0 (this frame's) counts; a backlog line pairs nothing. On our own filter its
+-- colour (r, g, b) tells its kind, and a colour that is not the filter's pairs nothing. The flush is queued so a line that
+-- comes before any hit still gets its frame-end release.
+function Owner.Line(order, now, r, g, b)
+    ns.Ledger.CountLine("arrived")
     if not Plain(order) or not Plain(now) or order ~= 0 then return end
-    lines[#lines + 1] = { now = now }
+    local kind, missed
+    if ns.LogFilter.IsLive() then
+        kind, missed = ns.LogFilter.Kind(r, g, b)
+        if not kind then return end
+        ns.Ledger.CountLine("ours")
+        -- until enough lines came with a hit Owner is off: the hits go their own way, and a line only proves (OwnerActive)
+        if not Owner.IsActive() then return Owner.OnLine(not (HEAL_KINDS[kind] or missed) and now or nil) end
+    end
+    lines[#lines + 1] = { now = now, kind = kind, missed = missed, seq = NextSeq() }
     ns.PlayerHits.QueueFlush()
     Owner.OnLine()
 end
@@ -153,7 +217,7 @@ end
 -- A grouped hit, held until its stamp settles. Its HIT line is written now, as HitRoute would have written it.
 function Owner.Hit(plate, unit, flagText, amount, school, now)
     local hit = { kind = "hit", plate = plate, unit = unit, flagText = flagText, amount = amount, school = school,
-        now = now, isTarget = IsTarget(unit) }
+        now = now, isTarget = IsTarget(unit), seq = NextSeq() }
     hits[#hits + 1] = hit
     ns.HitRoute.LogHit(unit, school, amount, flagText)
     ns.PlayerHits.QueueFlush()
@@ -170,13 +234,34 @@ end
 function Owner.Heal(unit, now)
     local onYou = unit == "player"
     local index = onYou and 1 + CountOnYou(now) or nil
-    heals[#heals + 1] = { kind = "heal", now = now, school = 1, onYou = onYou, index = index }
+    heals[#heals + 1] = { kind = "heal", now = now, school = 1, onYou = onYou, index = index, seq = NextSeq() }
 end
 
 local function Decide(heal)
     if not heal.onYou then return end
     decided[heal.now] = decided[heal.now] or {}
     decided[heal.now][heal.index] = heal.owned == true
+end
+
+-- The kinds a hit owned by `line` may be, as a set: those of every line of a hit on the line's stamp, since two lines
+-- there don't tell which hit is whose. Nil when the lines carry no kind.
+local function Kinds(line, all)
+    if line.kind == nil then return nil end
+    local kinds = {}
+    for _, other in ipairs(all) do
+        if IsSame(other.now, line.now) and not HEAL_KINDS[other.kind] then kinds[other.kind] = true end
+    end
+
+    return kinds
+end
+
+-- Tells OwnerActive for each hit line of our own filter whether it found its hit.
+local function CountPairs(settledLines, taken)
+    local paired = {}
+    for _, lineIndex in pairs(taken) do paired[lineIndex] = true end
+    for lineIndex, line in ipairs(settledLines) do
+        if line.kind and not HEAL_KINDS[line.kind] and not line.missed then Owner.OnPair(paired[lineIndex] == true) end
+    end
 end
 
 -- Pass 1 over the settled stamps (before `cut`): lines pair with the hits and heals on their own stamp. Every settled
@@ -188,14 +273,16 @@ local function PassOneSettled(cut)
     for _, heal in ipairs(settledHeals) do events[#events + 1] = heal end
     local taken = {}
     PassOne(settledLines, events, Own(), taken, {})
+    CountPairs(settledLines, taken)
     local spent = {}
     for eventIndex, lineIndex in pairs(taken) do
         events[eventIndex].owned = true
+        events[eventIndex].kinds = Kinds(settledLines[lineIndex], settledLines)
         spent[settledLines[lineIndex]] = true
     end
     for _, heal in ipairs(settledHeals) do Decide(heal) end
     heals = Select(heals, function(heal) return heal.now >= cut end)
-    lines = Select(lines, function(line) return not spent[line] end)
+    lines = Select(lines, function(line) return not spent[line] and (line.kind == nil or line.now >= cut) end)
 end
 
 -- Pass 2 over the settled lines and hits left (before `cut`): a stamp still open may get its own hit or line later this
@@ -239,7 +326,9 @@ local function Route(hit, stamp)
     ns.SetRouteClock(stamp)
     local ok, err = pcall(ns.HitRoute.Route, hit)
     ns.SetRouteClock(nil)
-    if not ok and ns.Debug then ns.Debug("ROUTE error %s", tostring(err)) end
+    if ok then return end
+    ns.Ledger.CountLine("errors")
+    if ns.Debug then ns.Debug("ROUTE error %s", tostring(err)) end
 end
 
 local function ReleaseStamp(stamp)
@@ -247,9 +336,10 @@ local function ReleaseStamp(stamp)
     hits = Select(hits, function(hit) return hit.now ~= stamp end)
     for _, hit in ipairs(atStamp) do
         if hit.owned then
-            Route(hit, stamp)
-        elseif ns.Debug then
-            ns.Debug("  -> HIDDEN (not yours)")
+            if not hit.gone then Route(hit, stamp) end
+        else
+            ns.Ledger.CountLine("hidden")
+            if ns.Debug then ns.Debug("  -> HIDDEN (not yours)") end
         end
     end
 end
@@ -325,8 +415,11 @@ function Owner.Waiting()
     return #hits > 0 or #lines > 0 or #heals > 0 or #stops > 0
 end
 
+-- A hit on a removed plate draws nothing, but stays to take its line: a killing blow's would else take a stranger's hit.
 function Owner.PlateGone(plate)
-    hits = Select(hits, function(hit) return hit.plate ~= plate end)
+    for _, hit in ipairs(hits) do
+        if hit.plate == plate then hit.gone = true end
+    end
 end
 
 function Owner.Drop()

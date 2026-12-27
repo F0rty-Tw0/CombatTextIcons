@@ -73,6 +73,17 @@ local function CleanVerdicts(verdicts)
     return clean
 end
 
+-- A copy of a fight's Combat Log record (Ledger.CountLine), or nil when it has none.
+local function CleanLines(lines)
+    if type(lines) ~= "table" or type(lines.state) ~= "string" then return nil end
+    local clean = { state = lines.state }
+    for key, value in pairs(lines) do
+        if type(key) == "string" and IsNumber(value) then clean[key] = value end
+    end
+
+    return clean
+end
+
 -- A copy of `fight` holding only the listed fields, or nil when it is not a valid fight.
 local function CleanFight(fight)
     if type(fight) ~= "table" then return nil end
@@ -85,7 +96,7 @@ local function CleanFight(fight)
     local meterTotal = outcome and IsNumber(fight.meterTotal) and fight.meterTotal >= 0 and fight.meterTotal or nil
 
     return { at = fight.at, date = fight.date, duration = fight.duration, group = fight.group, damage = damage,
-        heal = heal, verdicts = CleanVerdicts(fight.verdicts), outcome = outcome, meterTotal = meterTotal }
+        heal = heal, lines = CleanLines(fight.lines), verdicts = CleanVerdicts(fight.verdicts), outcome = outcome, meterTotal = meterTotal }
 end
 
 function Ledger.Init(charDB)
@@ -102,7 +113,15 @@ end
 
 -- Opens a fight; a fight still open is discarded.
 function Ledger.Start(now, grouped)
-    current = { at = IsNumber(now) and now or 0, date = time(), group = grouped == true, damage = {}, heal = {} }
+    current = { at = IsNumber(now) and now or 0, date = time(), group = grouped == true, damage = {}, heal = {},
+        lines = ns.SecretAmounts() and { state = ns.Owner.State() } or nil }
+end
+
+-- Counts one Combat Log fact in the fight's record: a line arrived, was of our own filter (ours), found its hit (paired)
+-- or not (alone), or a hit had no line (hidden). The saved fights so tell whether the lines work on a client.
+function Ledger.CountLine(key)
+    local record = current and current.lines
+    if record then record[key] = (record[key] or 0) + 1 end
 end
 
 -- One drawn hit. `amount` adds only when plain; the hit counts either way.

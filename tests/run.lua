@@ -246,6 +246,7 @@ local function Boot(setup, withSpells)
     ns.Core.ADDON_LOADED(ADDON)
     ns.Core.PLAYER_LOGIN()
     ns.Core.PLAYER_ENTERING_WORLD()
+    S.timers = {} -- the reload notice's: a check fires the timers its own fight queued
     return ns
 end
 

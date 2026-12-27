@@ -44,6 +44,7 @@ Core.Heal = PlayerHits.Heal
 
 local PREFIX = "|cff66ccffCombat Text Icons:|r "
 local TEST_SPELL = 6603 -- Auto Attack, for /cti test
+local NOTICE_DELAY = 5  -- seconds after a loading screen
 
 local issecretvalue = issecretvalue or function() return false end
 local function Plain(value) return not issecretvalue(value) and value ~= nil end
@@ -139,7 +140,7 @@ function Core.PLAYER_LOGIN()
     spec = nil
     UseSpec()
     BlizzardText.ResetSync()
-    if ns.IsForever and db.enabled then ns.Owner.KeepLinesOn() end
+    if ns.SecretAmounts() and db.enabled then ns.Owner.KeepLinesOn() end
     Core.SyncBlizzard()
     if fresh and db.enabled then
         print(PREFIX .. "'?' icons are hits it hasn't learned yet. Fight a few mobs solo and they turn into your spell icons."
@@ -148,11 +149,24 @@ function Core.PLAYER_LOGIN()
     MinimapButton.Init() -- last: a UI error here must not skip the combat setup above
 end
 
+local noticed = false -- the reload line was printed this session
+
+-- Tells once that the addon's Combat Log filter needs a reload before it works (LogFilter.lua). Asked a while after the
+-- loading screen, when Blizzard's Combat Log has loaded.
+local function NoticeReload()
+    if noticed or not db.enabled or not ns.SecretAmounts() or ns.LogFilter.IsLive() then return end
+    noticed = true
+    print(PREFIX .. "type /reload once: it sets up a Combat Log filter that tells which hits are yours. Until then groups show"
+        .. " Blizzard's numbers. /cti off and /reload puts your old filter back.")
+end
+
 -- Login, reload and every loading screen: the crowd verdict comes back on the map it was made on. A spec the
 -- client did not know at login is known by now.
 function Core.PLAYER_ENTERING_WORLD()
     UseSpec()
     Teacher.EnterWorld()
+    ns.Owner.EnterWorld()
+    C_Timer.After(NOTICE_DELAY, NoticeReload)
 end
 
 -- Fires for talent changes too; UseSpec swaps only when the spec ID changed. Before login nothing is loaded yet.
@@ -163,6 +177,7 @@ end
 function Core.PLAYER_LOGOUT()
     ns.Owner.LinesOff()
     Core.RestoreBlizzard(false)
+    ns.LogFilter.Save(db) -- last: an error here must not keep Blizzard's numbers off
 end
 
 -- The fight ends: casts, ledger and the teacher's read close out.
@@ -186,7 +201,7 @@ end
 -- is drawn (same `now`, so the verdicts find the fight); Progress snapshots the learn state.
 function Core.PLAYER_REGEN_DISABLED()
     if not db.enabled then return end
-    if ns.IsForever then ns.Owner.KeepLinesOn() end
+    if ns.SecretAmounts() then ns.Owner.KeepLinesOn() end
     ns.Owner.Active()
     local now = GetTime()
     Ledger.Start(now, InGroup())
@@ -198,6 +213,9 @@ function Core.UNIT_COMBAT(unit, event, flagText, amount, school)
     if not db.enabled then return end
     local now = GetTime()
     if not (Plain(unit) and Plain(event)) then return end
+    local isSecret = issecretvalue(amount)
+    local tells = isSecret or (event == "WOUND" and type(amount) == "number" and amount > 0) -- a miss may bring a plain 0
+    if tells and ns.NoteAmount(isSecret) then Core.SyncBlizzard() end
     ns.Owner.Flush(now)
     Core.FlushHeals(now)
     Core.FlushMates(now)
@@ -236,7 +254,11 @@ function Core.UNIT_SPELLCAST_SUCCEEDED(unit, castGUID, spellID)
                 local plainPlate = Plain(plate) and plate or nil
                 ns.Locked.NoteCast(spellID, now, plainPlate)
                 ns.LockedHeals.NoteCast(spellID, now) -- Vampiric Embrace arms its self-heal window
-                if ns.IsForever then ns.Owner.Cast() end -- only Forever counts casts that bring no line
+                if ns.SecretAmounts() then
+                    -- counts casts that bring no line, and retries a failed write of Blizzard's options
+                    ns.Owner.Cast()
+                    Core.SyncBlizzard()
+                end
                 tickKey = keyed and plainPlate or nil
                 ns.Ticks.NoteCast(spellID, now, tickKey, "damage")
             end
@@ -278,7 +300,7 @@ end
 
 function Core.GROUP_ROSTER_UPDATE()
     ns.Owner.Flush(nil)
-    if ns.IsForever and db.enabled then ns.Owner.KeepLinesOn() end
+    if ns.SecretAmounts() and db.enabled then ns.Owner.KeepLinesOn() end
     ns.Owner.Active()
     Tracker.OnRosterChanged()
     Core.SyncBlizzard()
@@ -327,7 +349,7 @@ events:SetScript("OnEvent", function(_, event, ...) Core[event](...) end)
 -- One of your Combat Log lines (the lines Owner pairs with the hits).
 function Core.COMBAT_LOG_MESSAGE(text, r, g, b, order)
     if not db.enabled then return end
-    ns.Owner.Line(order, GetTime())
+    ns.Owner.Line(order, GetTime(), r, g, b)
 end
 
 -- Slash commands --------------------------------------------------------------------
@@ -451,6 +473,8 @@ SlashCmdList.COMBATTEXTICONS = function(message)
     db.enabled = enable
     BlizzardText.ResetSync()
     if db.enabled then
+        if ns.SecretAmounts() then ns.Owner.KeepLinesOn() end
+        ns.Owner.EnterWorld() -- the answer from before /cti off is stale
         Core.SyncBlizzard()
     else
         Core.RestoreBlizzard(true)

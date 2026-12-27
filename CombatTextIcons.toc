@@ -1,4 +1,4 @@
-## Interface: 120105, 16001
+## Interface: 120107, 16001
 ## Title: Combat Text Icons
 ## Notes: Your combat numbers drawn with the icon of the spell behind them; replaces Blizzard's outgoing numbers. /cti
 ## Version: 0.2.0
@@ -39,6 +39,7 @@ DebugLog.lua
 HitRoute.lua
 TowHold.lua
 PlayerHits.lua
+LogFilter.lua
 Owner.lua
 OwnerActive.lua
 BlizzardText.lua
